@@ -132,3 +132,7 @@ uv run pytest
 
 On first start Rouute creates its SQLite database, a signing secret and the citizen QR code
 (`data/qr.png`). If `ADMIN_PASSWORD` is empty, a password is generated and printed once.
+
+## AI worker
+
+`python -m app.worker` (compose service `worker`, same image) drains the `ai_jobs` table through the phone models behind an OpenAI-style proxy (`MARTINPU_URL`, `MARTINPU_KEY`, see `.env.example`). Stages, as job kinds: `describe` (photo to typed fields, d1-3b) -> `triage` (spam gate: ok, suspect, spam; spam is closed as `not_found`, hidden, never deleted) -> `summarize` (fixed JSON template, lfm3-1.7b) -> `embed` (embeddinggemma-300m, nearest category, pain) -> `route` (department chosen by d1-3b from the `departments` table; confident means p1 >= 0.85, margin >= 0.30, not `other`, not private property; otherwise `escalated`). Model output is always JSON validated in code, retried, then a fallback is used. The loop drains one phone model's queue before switching, with a `MAX_STAGE_S` cap. Tests mock the phone: `uv run pytest tests/test_worker.py`.
