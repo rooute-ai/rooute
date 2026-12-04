@@ -13,6 +13,10 @@ class PhoneError(RuntimeError):
     """The phone is unreachable or answered with something that is not the agreed shape."""
 
 
+class PhoneRequestTooBig(PhoneError):
+    """HTTP 400: the request was rejected (typically too long for the model context)."""
+
+
 @dataclass
 class Phone:
     url: str = ""
@@ -42,6 +46,10 @@ class Phone:
                             headers={"Authorization": f"Bearer {self.key}"})
             r.raise_for_status()
             data = r.json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 400:
+                raise PhoneRequestTooBig(f"{path}: HTTP 400") from exc
+            raise PhoneError(f"{path}: {type(exc).__name__}") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise PhoneError(f"{path}: {type(exc).__name__}") from exc  # never echo the URL or key
         if not isinstance(data, dict):

@@ -222,6 +222,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 # Columns the AI worker added after the first schema. Additive and idempotent (checked against the live table).
 ADDED_COLUMNS = {
+    "categories": {
+        "source": "TEXT",           # seed | llm (NULL = seed); llm rows are flagged 'AI-created' for staff review
+        "embedding_model": "TEXT",  # model that produced categories.embedding (set for llm rows)
+        "created_at": "TEXT",       # set for llm rows; drives the new-categories-per-hour cap
+    },
     "reports": {
         "ai_vision": "TEXT",       # JSON: photo kind, real_problem, severity (describe stage)
         "image_sha256": "TEXT",    # duplicate-photo check (gate stage)
