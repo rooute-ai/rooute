@@ -259,3 +259,9 @@ def test_tracker_html_still_renders_journey_server_side(client):
     assert "Passed to a person" in html
     assert "Looking for an owner" in html
     assert "/static/js/tracker.js" in html and f"/r/{rid}.json" in html
+
+
+def test_qr_modal_script_is_on_pages_and_map(client):
+    assert "/static/js/qr-modal.js" in client.get("/report").text
+    assert "/static/js/qr-modal.js" in client.get("/map").text
+    assert client.get("/static/js/qr-modal.js").status_code == 200
