@@ -161,15 +161,20 @@ def tracker(request: Request, report_id: str, conn: DB) -> Response:
     if view is None:
         raise HTTPException(404)
     return render(request, "tracker.html", page="tracker", view=view,
-                  public_url=f"/r/{report_id}")
+                  version=repo.tracker_json(view)["version"], public_url=f"/r/{report_id}")
 
 
 @app.get("/my", response_class=HTMLResponse)
 def my_reports(request: Request, conn: DB, rouute_citizen: Citizen = None) -> HTMLResponse:
-    rows = []
+    """Each report with its current public status, and a version that changes whenever it does."""
+    items = []
     if rouute_citizen and UUID_RE.fullmatch(rouute_citizen):
-        rows = repo.citizen_reports(conn, rouute_citizen)
-    return render(request, "my.html", page="my", reports=rows)
+        for r in repo.citizen_reports(conn, rouute_citizen):
+            view = repo.tracker_view(conn, r["id"])
+            if view is None:
+                continue
+            items.append({"row": r, "view": view, "version": repo.tracker_json(view)["version"]})
+    return render(request, "my.html", page="my", items=items)
 
 
 @app.get("/media/{name}")

@@ -13,6 +13,14 @@
 
   function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
 
+  // Remember the version the citizen has seen, so My reports can show what changed since.
+  function markSeen(version) {
+    var id = root.getAttribute("data-id");
+    if (!id || !version) return;
+    try { localStorage.setItem("rouute-seen:" + id, version); } catch (e) { /* private mode: nothing to remember */ }
+  }
+  markSeen(root.getAttribute("data-version"));
+
   function ledeText(d) {
     if (d.status === "with_department") {
       return "The responsible department has this problem" +
@@ -52,6 +60,7 @@
   }
 
   function render(d) {
+    markSeen(d.version);
     setText($("status-label"), d.status_label);
     $("status-dot").classList.toggle("off", d.status === "closed");
     setText($("lede").querySelector("p"), ledeText(d));

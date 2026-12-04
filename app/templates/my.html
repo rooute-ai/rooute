@@ -5,16 +5,20 @@
   <p class="caption">This device</p>
   <h1 class="h1" style="margin-top:12px">My <span class="signal">reports</span></h1>
 </section>
-{% if reports %}
-<ul class="report-list">
-  {% for r in reports %}
-  <li>
+{% if items %}
+<ul class="report-list my-reports">
+  {% for item in items %}
+  {% set r = item['row'] %}{% set view = item['view'] %}
+  <li class="my-report" data-id="{{ r['id'] }}" data-version="{{ item['version'] }}">
     <a href="/r/{{ r['id'] }}">
       {% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="">{% else %}<span class="thumb"></span>{% endif %}
-      <span>
+      <span class="my-main">
+        <span class="my-status chip chip-{{ view.status }}">{{ view.status_label }}</span>
+        {% if view.pending %}<span class="caption my-pending">AI is still reading this report</span>{% endif %}
         <span class="title">{{ (r['notes'] or 'Problem')[:60] }}</span>
-        <br><span class="caption">{{ r['created_at'][:10] }}</span>
+        <br><span class="caption">{{ r['created_at'][:16].replace('T', ' ') }}</span>
       </span>
+      <span class="my-update" hidden>Updated</span>
       <span class="arrow">→</span>
     </a>
   </li>
@@ -24,4 +28,22 @@
 <p class="lede">No reports from this device yet.</p>
 <p style="margin-top:28px"><a class="btn" href="/report" style="width:auto">Make a report <span class="arrow">→</span></a></p>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  // Mark reports whose status or details changed since the citizen last opened them.
+  (function () {
+    var items = document.querySelectorAll(".my-report");
+    for (var i = 0; i < items.length; i++) {
+      var id = items[i].getAttribute("data-id");
+      var version = items[i].getAttribute("data-version");
+      var seen = null;
+      try { seen = localStorage.getItem("rouute-seen:" + id); } catch (e) { return; }
+      if (seen && seen !== version) {
+        items[i].classList.add("has-update");
+        items[i].querySelector(".my-update").hidden = false;
+      }
+    }
+  })();
+</script>
 {% endblock %}

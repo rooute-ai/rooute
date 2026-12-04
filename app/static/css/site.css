@@ -562,6 +562,14 @@ table.queue .mono { font-family: var(--mono); }
 .fact-big.fact-mono { font-family: var(--mono); font-weight: 500; font-stretch: 100%; font-size: clamp(26px, 3.6vw, 40px);
   letter-spacing: .01em; }
 .facts a.caption { color: var(--ink); justify-self: start; }
+
+/* My reports: status first, and a clear marker for reports that changed since last opened */
+.my-main { display: grid; gap: 6px; min-width: 0; }
+.my-status { justify-self: start; font-weight: 500; }
+.my-pending { font-size: 10px; }
+.my-update { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+  background: var(--signal-bottom); color: var(--paper); padding: 4px 8px; white-space: nowrap; align-self: center; }
+.my-report.has-update > a { box-shadow: inset 4px 0 0 var(--signal-bottom); padding-left: 12px; }
 /* Live-updating tracker */
 .live-ind { margin-left: 10px; white-space: nowrap; }
 .live-ind .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1a9c4b;

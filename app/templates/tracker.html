@@ -2,7 +2,7 @@
 {% block title %}Report{% endblock %}
 {% block content %}
 {% set r = view.report %}
-<section class="tracker-grid" style="padding-top:48px" id="live" data-url="/r/{{ r['id'] }}.json">
+<section class="tracker-grid" style="padding-top:48px" id="live" data-url="/r/{{ r['id'] }}.json" data-id="{{ r['id'] }}" data-version="{{ version }}">
   <div class="rise">
     <p class="caption">Reported {{ r['created_at'][:16].replace('T', ' ') }} UTC
       <span class="live-ind" id="live-ind" hidden><span class="live-dot"></span><span id="live-text">Live</span></span></p>
