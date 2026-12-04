@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block content %}
+<section class="dash-head rise">
+  <div>
+    <p class="caption">Admin</p>
+    <h1 class="h1" style="margin-top:12px">Review</h1>
+  </div>
+  <form method="post" action="/admin/logout"><button class="btn ghost small" type="submit">Sign out</button></form>
+</section>
+<nav class="subnav caption">
+  <a href="/admin">Queue</a>
+  <a href="/admin/setup">Setup</a>
+  <a href="/admin/reports">All reports</a>
+  <a href="/admin/review" class="is-here">Review</a>
+</nav>
+{% if reports is none %}
+<section class="empty">
+  <p class="h2">Spam review is not available yet.</p>
+  <p class="lede" style="margin-top:12px">Reports are not being checked for spam in this version.</p>
+</section>
+{% elif reports %}
+<table class="data">
+  <thead><tr><th>Created</th><th>Photo</th><th>Notes</th><th>Verdict</th><th></th></tr></thead>
+  <tbody>
+  {% for r in reports %}
+    <tr>
+      <td>{{ r['created_at'][:16].replace('T', ' ') }}</td>
+      <td>{% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="Report photo" width="72" loading="lazy">{% endif %}</td>
+      <td>{{ r['notes'] or '—' }}</td>
+      <td>{{ r['verdict'] }}{% if r['verdict_detail'] %}<span class="caption"> {{ r['verdict_detail'] }}</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/admin/review/{{ r['id'] }}/release" style="display:inline"><button class="btn small" type="submit">Release</button></form>
+        {% if r['verdict'] != 'spam' %}<form method="post" action="/admin/review/{{ r['id'] }}/spam" style="display:inline"><button class="btn small ghost" type="submit">Confirm spam</button></form>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty"><p class="h2">Nothing to review.</p></section>
+{% endif %}
+{% endblock %}

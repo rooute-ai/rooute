@@ -10,8 +10,8 @@ import re
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Form, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi import APIRouter, Body, Cookie, Form, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from . import repo
 from .db import transaction
@@ -105,3 +105,53 @@ def ticket_plan(group_id: str, request: Request, conn: DB, rouute_admin: Token =
         with transaction(request.app.state.settings.db_path) as tx:
             return _ticket_page(request, tx, group_id, errors=errors, status_code=400)
     return RedirectResponse(f"/admin/tickets/{group_id}", status_code=303)
+
+
+# ---------- Manual merge (JSON, used by the "Add to group" modal) ----------
+
+def _unauthorized() -> Response:
+    return JSONResponse({"error": "Sign in required."}, status_code=401)
+
+
+@router.post("/api/groups/{group_id}/merge")
+def merge_api(group_id: str, request: Request, conn: DB, payload: Annotated[dict, Body()],
+              rouute_admin: Token = None) -> Response:
+    if not is_admin(conn, rouute_admin):
+        return _unauthorized()
+    into = str(payload.get("into") or "")
+    reason = str(payload.get("reason") or "").strip()[:500]
+    if not UUID_RE.fullmatch(group_id) or not UUID_RE.fullmatch(into):
+        return JSONResponse({"error": "That problem does not exist."}, status_code=404)
+    with transaction(request.app.state.settings.db_path) as tx:
+        body, code = repo.merge_groups(tx, group_id, into, reason)
+    return JSONResponse(body, status_code=code)
+
+
+@router.get("/api/groups/{group_id}/candidates")
+def candidates_api(group_id: str, conn: DB, rouute_admin: Token = None, q: str = "") -> Response:
+    if not is_admin(conn, rouute_admin):
+        return _unauthorized()
+    if not UUID_RE.fullmatch(group_id):
+        return JSONResponse({"error": "That problem does not exist."}, status_code=404)
+    return JSONResponse({"candidates": repo.merge_candidates(conn, group_id, q)})
+
+
+# ---------- Spam review ----------
+
+@router.get("/review")
+def review_page(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
+    if not is_admin(conn, rouute_admin):
+        return _login_page(request)
+    return render(request, "admin_review.html", page="admin", reports=repo.review_reports(conn))
+
+
+@router.post("/review/{report_id}/{decision}")
+def review_decide(report_id: str, decision: str, request: Request, conn: DB,
+                  rouute_admin: Token = None) -> Response:
+    if not is_admin(conn, rouute_admin):
+        return _login_page(request)
+    if not UUID_RE.fullmatch(report_id) or decision not in ("release", "spam") or not repo.has_verdict(conn):
+        return Response("Not found", status_code=404)
+    with transaction(request.app.state.settings.db_path) as tx:
+        (repo.release_report if decision == "release" else repo.confirm_spam)(tx, report_id)
+    return RedirectResponse("/admin/review", status_code=303)

@@ -14,6 +14,7 @@
   <a href="/admin" class="is-here">Queue</a>
   <a href="/admin/setup">Setup</a>
   <a href="/admin/reports">All reports</a>
+  <a href="/admin/review">Review</a>
 </nav>
 
 <section class="stats rise d1">
@@ -53,6 +54,7 @@
       <th class="num">Pain</th>
       <th class="num">Effort · cost</th>
       <th class="num">Score</th>
+      <th></th>
     </tr>
   </thead>
   <tbody>
@@ -69,6 +71,7 @@
       <td class="num"><span class="pain"><span class="bar" style="width: {{ [r['pain_sum'] * 4, 100]|min }}%"></span><span class="v">{{ r['pain_sum'] }}</span></span></td>
       <td class="num mono">{{ r['effort'] }} · {{ r['cost'] }}</td>
       <td class="num score">{{ r['score'] }}</td>
+      <td><button class="btn small ghost" type="button" data-merge="{{ r['problem_group_id'] }}">Add to group</button></td>
     </tr>
     {% endfor %}
   </tbody>
@@ -80,4 +83,5 @@
 </section>
 {% endif %}
 <p class="caption" style="margin-top:20px">Ranked by pain ÷ (effort + cost). Placeholder ranking until the ranking function is decided.</p>
+{% include "admin_merge_modal.html" %}
 {% endblock %}
