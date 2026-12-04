@@ -11,13 +11,15 @@ import re
 import sqlite3
 
 from .common import Env, now
-from .phone import PhoneError, to_blob
+from .phone import PhoneError, PhoneRequestTooBig, to_blob
 
 SHORTLIST_K = 100           # categories offered to the decision model (nearest by embedding; the budget guard trims)
 CLOSE_DISTANCE = 0.10       # nearest category this close: accept it without calling the phone
 ACCEPT_P1 = 0.90            # decision model: accept an existing category only if the top probability is >= this
 ACCEPT_MARGIN = 0.40        # ... and leads the runner-up by at least this much
-MAX_PROMPT_TOKENS = 3000    # budget for the criteria; the phone context stays 4096
+MAX_PROMPT_TOKENS = 24000   # budget for the criteria (phone ctx 65536; lower it if the model is reloaded with a small ctx)
+DROP_FRACTION = 0.25        # on HTTP 400, drop this share of the least similar categories and retry
+MAX_DECISION_TRIES = 5
 CHARS_PER_TOKEN = 3         # conservative estimate
 NONE_OPTION ="none of these"
 DESC_CHARS = 60             # starting description length per option; shrinks to fit the budget
@@ -52,7 +54,7 @@ def _criteria(shortlist: list[sqlite3.Row], desc_chars: int) -> dict[str, str]:
 
 
 def decision_question(shortlist: list[sqlite3.Row], summary_text: str = "") -> dict:
-    """Budget guard: the phone context is 4096 tokens. Shorten descriptions first, then drop the least similar
+    """Budget guard: the phone context is limited. Shorten descriptions first, then drop the least similar
     categories (the shortlist is ordered nearest first) until the estimate (chars / 3) fits MAX_PROMPT_TOKENS."""
     budget = MAX_PROMPT_TOKENS * CHARS_PER_TOKEN - len(summary_text)
     shortlist = list(shortlist)
@@ -85,9 +87,22 @@ def accept_existing(answers: dict, shortlist: list[sqlite3.Row]) -> sqlite3.Row 
     return next((c for c in shortlist if c["name"] == top), None)
 
 
+class DecisionFailed(Exception):
+    """The decision model never accepted the request (HTTP 400 on every try): use the nearest embedding."""
+
+
 def decide(env: Env, summary_text: str, shortlist: list[sqlite3.Row]) -> sqlite3.Row | None:
-    return accept_existing(env.phone.systemone(summary_text, decision_question(shortlist, summary_text)),
-                           shortlist)
+    """On HTTP 400 (prompt too long) drop the least similar quarter of the shortlist and retry, up to 5 tries."""
+    shortlist = list(shortlist)
+    for _ in range(MAX_DECISION_TRIES):
+        try:
+            answers = env.phone.systemone(summary_text, decision_question(shortlist, summary_text))
+        except PhoneRequestTooBig as exc:
+            print(f"category decision rejected ({exc}), dropping the least similar and retrying", flush=True)
+            shortlist = shortlist[:max(1, int(len(shortlist) * (1 - DROP_FRACTION)))]
+            continue
+        return accept_existing(answers, shortlist)
+    raise DecisionFailed("phone rejected every category prompt")
 
 
 def request_body(summary_text: str, nearest: list[sqlite3.Row]) -> dict:

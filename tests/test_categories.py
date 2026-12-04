@@ -7,6 +7,7 @@ import pytest
 from app import repo
 from app.worker.categorize import (ACCEPT_MARGIN, ACCEPT_P1, MAX_NEW_PER_HOUR, NONE_OPTION, SHORTLIST_K)
 from app.worker.common import now
+from app.worker.phone import PhoneRequestTooBig
 from app.worker.embed import stage_embed
 from test_worker import (FakePhone, GOOD, conn, down, env_factory, job_of, new_report,  # noqa: F401 (fixtures)
                          with_attempts)
@@ -117,7 +118,7 @@ def test_shortlist_is_built_from_embeddings_and_fits_the_budget(conn, env_factor
     criteria = call[2]["category"]["criteria"]
     assert NONE_OPTION in criteria and len(criteria) <= SHORTLIST_K + 1
     assert next(iter(criteria)) == near["name"]
-    assert len(json.dumps(call[1:3])) / 3 < 3100  # tokens, conservative estimate
+    assert len(json.dumps(call[1:3])) / 3 < 24100  # tokens, conservative estimate
 
 
 @pytest.mark.parametrize("reply", [
@@ -173,3 +174,27 @@ def test_budget_guard_fits_context_with_many_categories(conn, total):
     assert len(json.dumps(q)) <= MAX_PROMPT_TOKENS * CHARS_PER_TOKEN
     assert NONE_OPTION in criteria and len(criteria) >= 2
     assert list(criteria)[0] == rows[0]["name"]  # nearest first survives trimming
+
+
+def test_http_400_drops_least_similar_and_retries(conn, env_factory):
+    sizes = []
+
+    def systemone(state, questions, images=None):
+        n = len(questions["category"]["criteria"])
+        sizes.append(n)
+        if len(sizes) == 1:
+            raise PhoneRequestTooBig("400")
+        return answer(first_name(conn))
+    r = run_embed(conn, env_factory, FakePhone(systemone=systemone, chat=lambda b: pytest.fail("confident"),
+                                               embed=far_embed))
+    assert len(sizes) == 2 and sizes[1] < sizes[0] and r["category_id"] is not None
+
+
+def test_always_400_falls_back_to_nearest_without_job_retry(conn, env_factory):
+    calls = []
+
+    def systemone(*a):
+        calls.append(1)
+        raise PhoneRequestTooBig("400")
+    r = run_embed(conn, env_factory, FakePhone(systemone=systemone, chat=lambda b: pytest.fail("no"), embed=far_embed))
+    assert len(calls) == 5 and r["category_id"] is not None and r["category_distance"] == pytest.approx(1.0)

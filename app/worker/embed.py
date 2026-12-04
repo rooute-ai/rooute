@@ -6,7 +6,7 @@ import json
 import math
 import sqlite3
 
-from .categorize import CLOSE_DISTANCE, SHORTLIST_K, choose_category, decide
+from .categorize import CLOSE_DISTANCE, SHORTLIST_K, DecisionFailed, choose_category, decide
 from .common import SUMMARY_FIELDS, Env, enqueue, last_attempt, now
 from .phone import PhoneError, from_blob, to_blob
 
@@ -49,8 +49,8 @@ def stage_embed(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> None:
                 chosen, d = decide(env, text, shortlist), None
                 if chosen is None:  # unsure or none of these: the LLM reuses one of them or writes a new category
                     chosen, d = choose_category(conn, env, text, shortlist, rep["verdict"])
-            except PhoneError as exc:
-                if not last_attempt(env, job):
+            except (PhoneError, DecisionFailed) as exc:
+                if isinstance(exc, PhoneError) and not last_attempt(env, job):
                     raise  # retry; on the last attempt fall back to the nearest embedding
                 print("category decision failed, using nearest:", exc, flush=True)
                 chosen = d = None
