@@ -140,3 +140,64 @@ def test_budget_guard_can_be_lifted(conn):
     small, _ = route.department_options(conn)
     unlimited, _ = route.department_options(conn, 10**9)
     assert len(json.dumps(unlimited)) >= len(json.dumps(small))
+
+
+# ---- LLM_DECISIONS=chat ----
+CHAT_QS = {"kind": {"type": "choice", "instructions": "?", "criteria": {"road": "roads", "park": "parks"}},
+           "real": {"type": "noul", "instructions": "?"},
+           "sev": {"type": "score", "instructions": "?", "criteria": ["Cosmetic", "Annoying", "Dangerous"]}}
+
+
+def good():
+    return {"kind": {"choice": "road", "confidence": 0.8, "probabilities": {"road": 0.6, "park": 0.2}},
+            "real": {"noul": 0.9},
+            "sev": {"score": 0.5, "confidence": 0.6, "legend": {"0": "x", "1": "y", "2": "z"},
+                    "probabilities": {"0": 0.2, "1": 0.5, "2": 0.3}}}
+
+
+def chatdec(reply, seen=None):
+    c = chat_cloud(reply if isinstance(reply, str) else json.dumps(reply), [] if seen is None else seen)
+    c.decisions = "chat"
+    return c
+
+
+def test_chat_decisions_shapes_images_and_normalised_sums():
+    seen = []
+    a = chatdec(good(), seen).systemone("report", CHAT_QS, images=[IMG])
+    assert a["kind"] == {"type": "choice", "choice": "road", "confidence": 0.8, "probabilities": {"road": 0.75, "park": 0.25}}
+    assert a["real"] == {"type": "noul", "noul": 0.9}
+    assert a["sev"]["legend"] == {"0": "Cosmetic", "1": "Annoying", "2": "Dangerous"} and a["sev"]["type"] == "score"
+    body = json.loads(seen[0].content)
+    assert str(seen[0].url).endswith("/chat/completions") and body["model"] == "m"
+    assert body["response_format"]["json_schema"]["strict"] is True
+    parts = body["messages"][0]["content"]
+    assert parts[1] == {"type": "image_url", "image_url": {"url": IMG}} and "untrusted" in parts[0]["text"]
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda g: g["kind"]["probabilities"].update(extra=0.1),
+    lambda g: g["kind"].update(choice="nope"),
+    lambda g: g["real"].update(noul=1.5),
+    lambda g: g["sev"]["probabilities"].pop("2"),
+    lambda g: g.pop("real"),
+])
+def test_chat_decisions_invalid_output_raises(mutate):
+    g = good()
+    mutate(g)
+    with pytest.raises(PhoneError) as e:
+        chatdec(g).systemone("s", CHAT_QS)
+    assert KEY not in str(e.value)
+
+
+def test_chat_decisions_not_json_raises():
+    with pytest.raises(PhoneError):
+        chatdec("not json").systemone("s", CHAT_QS)
+
+
+def test_decisions_switch_default_unchanged(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://x.test/v1")
+    monkeypatch.setenv("LLM_API_KEY", KEY)
+    monkeypatch.delenv("LLM_DECISIONS", raising=False)
+    assert provider_from_env().decisions == "systemone"
+    monkeypatch.setenv("LLM_DECISIONS", "chat")
+    assert provider_from_env().decisions == "chat"
