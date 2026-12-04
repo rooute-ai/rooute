@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Your report · Rouute{% endblock %}
+{% block head %}
+{% if pending %}<meta http-equiv="refresh" content="4">{% endif %}
+<style>
+  img.hero { width:100%; border-radius:14px; max-height:340px; object-fit:cover; margin-bottom:12px; }
+  .pill { display:inline-block; padding:6px 12px; border-radius:99px; background:rgba(255,180,84,.15); color:var(--warn); font-weight:700; font-size:14px; }
+  .tl { list-style:none; margin:0; padding:0 0 0 18px; border-left:2px solid var(--line); }
+  .tl li { position:relative; padding:0 0 16px 14px; }
+  .tl li::before { content:""; position:absolute; left:-25px; top:5px; width:12px; height:12px; border-radius:50%; background:var(--accent); }
+  .tl time { display:block; color:var(--mute); font-size:13px; }
+</style>
+{% endblock %}
+{% block body %}
+<h1>Thank you!</h1>
+<p class="lead">Your report is in. Bookmark this page to follow its journey.</p>
+<div class="card">
+  <img class="hero" src="/images/{{ r.id }}" alt="Your photo">
+  <span class="pill">{{ status }}</span>
+  {% if count > 1 %}<p class="hint">{{ count }} people reported this.</p>{% endif %}
+  {% if cat %}<p><span class="pill" style="background:rgba(62,224,176,.15);color:var(--accent)">{{ cat.name }}</span> <span class="hint">{{ cat.domain }}</span></p>{% elif pending %}<p class="hint">🤖 AI is reading your report…</p>{% endif %}
+  {% if r.ai_summary %}{% set s = r.ai_summary|fromjson %}<p class="hint">AI read: <b>{{ s.object }}</b> · {{ s.problem }} · {{ s.severity }} · {{ s.setting }}</p>{% endif %}
+  {% if r.notes %}<p>{{ r.notes }}</p>{% endif %}
+  <p class="hint">📍 {{ '%.5f'|format(r.lat) }}, {{ '%.5f'|format(r.lng) }} (±{{ r.accuracy_m|round|int }} m)</p>
+</div>
+<div class="card">
+  <div class="step">Journey</div>
+  <ul class="tl">
+  {% for e in events %}
+    <li>{{ e.public_note or e.action }}<time>{{ e.created_at }}</time></li>
+  {% endfor %}
+  </ul>
+</div>
+<a class="btn ghost" href="/" style="text-align:center;text-decoration:none">Report something else</a>
+{% endblock %}

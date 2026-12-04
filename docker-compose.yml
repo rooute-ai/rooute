@@ -1,0 +1,32 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - rouute-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      retries: 5
+
+  # Summary (lfm3-1.7b), embeddings (embeddinggemma-300m) and decisions (d1-3b) all run on the phone via the MartiNPU proxy (.env).
+  worker:
+    build: .
+    command: ["python", "worker.py"]
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - rouute-data:/data
+    depends_on: [app]
+
+  # Quick tunnel: public https URL with no Cloudflare account. The URL is printed in this container's logs.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:8000
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  rouute-data:
