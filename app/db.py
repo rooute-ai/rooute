@@ -228,6 +228,11 @@ ADDED_COLUMNS = {
         "verdict": "TEXT",         # ok | suspect | spam (gate stage)
         "verdict_detail": "TEXT",  # JSON: reasons and scores
     },
+    "departments": {
+        "embedding": "BLOB",         # route stage, lazily: embedding of name + description
+        "embedding_model": "TEXT",
+        "embedding_sha256": "TEXT",  # hash of the embedded text; a changed description is re-embedded
+    },
 }
 
 

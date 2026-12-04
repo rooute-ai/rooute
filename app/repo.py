@@ -318,6 +318,20 @@ def current_assignment(conn: sqlite3.Connection, group_id: str) -> str | None:
     return row["department_id"] if row else None
 
 
+def unassigned_reason(conn: sqlite3.Connection, group_id: str) -> str | None:
+    """Why the router left the problem unassigned: the reason in the latest 'escalated' note (staff only)."""
+    row = conn.execute("SELECT internal_note FROM problem_events WHERE problem_group_id = ? AND action = 'escalated' "
+                       "ORDER BY seq DESC LIMIT 1", (group_id,)).fetchone()
+    try:
+        note = json.loads(row["internal_note"]) if row and row["internal_note"] else {}
+    except ValueError:
+        return None
+    if not isinstance(note, dict):
+        return None
+    why = f"{note.get('source', '')}: {note.get('reason', '')}".strip(": ")
+    return why[:160] or None
+
+
 def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_id: str | None = None,
                unsorted: bool = False) -> list[dict]:
     """Live problems for the dashboard, ranked by the placeholder score.
@@ -345,7 +359,8 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
             pain_sum = (r["default_pain"] or 1) * r["reports"]
         item = dict(r)
         item.update(effort=effort, cost=cost, pain_sum=pain_sum,
-                    score=round(pain_sum / (effort + cost), 2))
+                    score=round(pain_sum / (effort + cost), 2),
+                    unassigned_reason=unassigned_reason(conn, r["problem_group_id"]) if r["department_id"] is None else None)
         items.append(item)
     if status and status != "all":
         items = [i for i in items if i["status"] == status]
@@ -363,7 +378,7 @@ def queue_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "all": len(rows),
         "looking_for_owner": sum(1 for r in rows if r["status"] == "looking_for_owner"),
         "with_department": sum(1 for r in rows if r["status"] == "with_department"),
-        "unsorted": sum(1 for r in rows if r["department_id"] is None),
+        "unassigned": sum(1 for r in rows if r["department_id"] is None),
         "reports": sum(r["reports"] for r in rows),
     }
 
