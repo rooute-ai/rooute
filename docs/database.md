@@ -62,14 +62,14 @@ erDiagram
         uuid plan_updated_by FK "USER"
         timestamp plan_updated_at
         uuid merged_into_group_id FK "set once, never cleared"
-        float merge_distance
+        float merge_distance "NULL on a merged group means staff merged it by hand"
         timestamp merged_at
         timestamp created_at
     }
     PROBLEM_EVENT {
         int seq PK
         uuid problem_group_id FK
-        text action "created | assigned | accepted | rejected | escalated | closed | reopened"
+        text action "created | assigned | accepted | rejected | escalated | closed | reopened | merged"
         text resolution "for closed: fixed | wont_fix | not_municipal | private_property | duplicate | not_found"
         text image_path "for closed: optional proof photo"
         text actor_type "system | ai | user | citizen"
@@ -179,6 +179,7 @@ No score is stored. The dashboard reads a read-only view, `problem_queue`, with 
 
 ## Open questions
 
+- Undo (split) of a manual merge is not supported yet.
 - Should we keep old versions of the AI group summary and the staff plan, or is the latest enough?
 - Can staff change a group's category, effort or cost, and how is that recorded?
 - Can a human split a wrongly merged report back out of a group?
