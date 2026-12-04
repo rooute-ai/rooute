@@ -505,3 +505,14 @@ table.queue .mono { font-family: var(--mono); }
   table.queue td { border: 0; padding: 0; }
   table.queue td:nth-child(3), table.queue td:nth-child(5), table.queue td:nth-child(6), table.queue td:nth-child(7) { display: none; }
 }
+
+/* Live-updating tracker */
+.live-ind { margin-left: 10px; white-space: nowrap; }
+.live-ind .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1a9c4b;
+  margin-right: 6px; vertical-align: 1px; }
+.live-ind.offline .live-dot { background: var(--signal-bottom); }
+@media (prefers-reduced-motion: no-preference) {
+  .live-ind:not(.offline) .live-dot { animation: live-pulse 2s ease-in-out infinite; }
+  .journey li.fresh { animation: rise .6s var(--ease) both; }
+}
+@keyframes live-pulse { 50% { opacity: .35; } }
