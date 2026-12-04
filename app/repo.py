@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import struct
 import uuid
 from dataclasses import dataclass, field
 
@@ -48,7 +49,7 @@ def ensure_citizen(conn: sqlite3.Connection, citizen_id: str | None) -> str:
 
 def create_report(conn: sqlite3.Connection, citizen_id: str, image_path: str, lat: float, lng: float,
                   accuracy_m: float | None, notes: str | None) -> str:
-    """Create a report, the problem group it starts, a 'created' event and a summarize job.
+    """Create a report, the problem group it starts, a 'created' event and the first AI job (describe).
 
     Runs in the caller's transaction. Both sides of the report/group link are checked at commit.
     """
@@ -68,7 +69,7 @@ def create_report(conn: sqlite3.Connection, citizen_id: str, image_path: str, la
         (group_id,),
     )
     conn.execute(
-        "INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, input) VALUES (?, ?, ?, 'summarize', ?)",
+        "INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, input) VALUES (?, ?, ?, 'describe', ?)",
         (new_id(), report_id, group_id, json.dumps({"image_path": image_path, "notes": notes})),
     )
     return report_id
@@ -90,7 +91,8 @@ def chain_end(conn: sqlite3.Connection, group_id: str) -> str:
 
 def latest_action(conn: sqlite3.Connection, group_id: str) -> str | None:
     row = conn.execute(
-        "SELECT action FROM problem_events WHERE problem_group_id = ? ORDER BY seq DESC LIMIT 1", (group_id,)
+        "SELECT action FROM problem_events WHERE problem_group_id = ? AND action <> 'merged' "
+        "ORDER BY seq DESC LIMIT 1", (group_id,)
     ).fetchone()
     return row["action"] if row else None
 
@@ -165,7 +167,7 @@ def admin_reports(conn: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Ro
     return conn.execute(
         "SELECT r.id, r.created_at, r.lat, r.lng, r.accuracy_m, r.notes, r.problem_group_id, "
         "(SELECT action FROM problem_events e WHERE e.problem_group_id = r.problem_group_id "
-        " ORDER BY seq DESC LIMIT 1) AS latest_action "
+        " AND e.action <> 'merged' ORDER BY seq DESC LIMIT 1) AS latest_action "
         "FROM reports r ORDER BY r.created_at DESC LIMIT ?", (limit,)
     ).fetchall()
 
@@ -181,6 +183,7 @@ def citizen_reports(conn: sqlite3.Connection, citizen_id: str) -> list[sqlite3.R
 # Staff writes are events and plan fields only. Comments need a staff user row, and staff
 # sign-in is not decided yet (docs/database.md, open questions), so comments wait.
 
+# "merged" is written only by merge_groups, never by the event form.
 EVENT_ACTIONS = ("assigned", "accepted", "rejected", "escalated", "closed", "reopened")
 RESOLUTIONS = ("fixed", "wont_fix", "not_municipal", "private_property", "duplicate", "not_found")
 DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
@@ -210,8 +213,11 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
         "LEFT JOIN departments d ON d.id = q.department_id "
         "LEFT JOIN categories c ON c.id = q.category_id"
     ).fetchall()
+    suspect = suspect_group_ids(conn)
     items = []
     for r in rows:
+        if r["problem_group_id"] in suspect:
+            continue
         effort = r["g_effort"] or r["default_effort"] or 1
         cost = r["g_cost"] or r["default_cost"] or 1
         pain_sum = r["pain_sum"]
@@ -347,3 +353,119 @@ def update_plan(conn: sqlite3.Connection, group_id: str, status_description: str
         (status_description or None, plan or None, plan_due_at or None, group_id),
     )
     return []
+
+
+# ---------- Manual merge ("add to group") ----------
+
+def _live(conn: sqlite3.Connection, group_id: str) -> bool:
+    g = conn.execute("SELECT merged_into_group_id FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    return g is not None and g["merged_into_group_id"] is None and latest_action(conn, group_id) != "closed"
+
+
+def merge_groups(conn: sqlite3.Connection, source: str, into: str, reason: str) -> tuple[dict, int]:
+    """Manually add group `source` to group `into`. Returns (body, http status).
+
+    merge_distance stays NULL: that marks the merge as manual. Runs in the caller's transaction.
+    """
+    if source == into:
+        return {"error": "A problem cannot be added to itself."}, 400
+    rows = {r["id"]: r for r in conn.execute(
+        "SELECT id, category_id FROM problem_groups WHERE id IN (?, ?)", (source, into)).fetchall()}
+    if source not in rows or into not in rows:
+        return {"error": "That problem does not exist."}, 404
+    if not _live(conn, source) or not _live(conn, into):
+        return {"error": "Both problems must be open and not merged into another."}, 409
+    if chain_end(conn, into) == source:  # defensive: never create a cycle
+        return {"error": "That would create a cycle."}, 409
+    cross = rows[source]["category_id"] != rows[into]["category_id"]
+    conn.execute(
+        "UPDATE problem_groups SET merged_into_group_id = ?, merged_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+        "WHERE id = ? AND merged_into_group_id IS NULL", (into, source))
+    conn.execute(
+        "INSERT INTO problem_events (problem_group_id, action, actor_type, public_note, internal_note) "
+        "VALUES (?, 'merged', 'user', ?, ?)",
+        (into, "Another report of the same problem was added.",
+         json.dumps({"source": "manual", "from_group": source, "reason": reason, "cross_category": cross},
+                    separators=(",", ":"))))
+    return {"ok": True, "into": into, "cross_category": cross}, 200
+
+
+def _vec(blob: bytes | None) -> list[float] | None:
+    if not blob or len(blob) % 4:
+        return None
+    return list(struct.unpack(f"<{len(blob) // 4}f", blob))
+
+
+def _cosine(a: list[float] | None, b: list[float] | None) -> float | None:
+    if not a or not b or len(a) != len(b):
+        return None
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(x * x for x in b) ** 0.5
+    return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else None
+
+
+def merge_candidates(conn: sqlite3.Connection, group_id: str, q: str = "", limit: int = 20) -> list[dict]:
+    """Other live groups: most similar first (when embeddings exist), then oldest first."""
+    me = conn.execute("SELECT embedding FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    mine = _vec(me["embedding"]) if me else None
+    rows = conn.execute(
+        "SELECT g.id, g.title, g.summary, g.embedding, g.created_at, g.category_id, c.name AS category_name, "
+        "(SELECT image_path FROM reports r WHERE r.id = g.first_report_id) AS image_path "
+        "FROM problem_groups g LEFT JOIN categories c ON c.id = g.category_id "
+        "WHERE g.merged_into_group_id IS NULL AND g.id <> ?", (group_id,)).fetchall()
+    needle = q.strip().lower()
+    out = []
+    for r in rows:
+        if latest_action(conn, r["id"]) == "closed":
+            continue
+        text = " ".join(filter(None, (r["title"], r["summary"], r["category_name"], r["id"]))).lower()
+        if needle and needle not in text:
+            continue
+        out.append({"id": r["id"], "title": r["title"] or r["category_name"] or "Being identified",
+                    "category_name": r["category_name"], "image_path": r["image_path"],
+                    "created_at": r["created_at"], "similarity": _cosine(mine, _vec(r["embedding"]))})
+    out.sort(key=lambda c: c["created_at"])  # stable: oldest first among ties
+    out.sort(key=lambda c: -(c["similarity"] if c["similarity"] is not None else -2))
+    return out[:limit]
+
+
+# ---------- Spam review (needs report.verdict, added by another PR) ----------
+
+def has_verdict(conn: sqlite3.Connection) -> bool:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(reports)").fetchall()}
+    return {"verdict", "verdict_detail"} <= cols
+
+
+def suspect_group_ids(conn: sqlite3.Connection) -> set[str]:
+    if not has_verdict(conn):
+        return set()
+    return {r[0] for r in conn.execute(
+        "SELECT problem_group_id FROM reports WHERE verdict IN ('suspect', 'spam')").fetchall()}
+
+
+def review_reports(conn: sqlite3.Connection) -> list[sqlite3.Row] | None:
+    """Suspect and spam reports, or None when the verdict columns do not exist yet."""
+    if not has_verdict(conn):
+        return None
+    return conn.execute(
+        "SELECT id, created_at, image_path, notes, problem_group_id, verdict, verdict_detail FROM reports "
+        "WHERE verdict IN ('suspect', 'spam') ORDER BY created_at DESC LIMIT 200").fetchall()
+
+
+def release_report(conn: sqlite3.Connection, report_id: str) -> bool:
+    """Mark a held report ok and queue the next pipeline step."""
+    r = conn.execute("SELECT id, problem_group_id, image_path, notes FROM reports WHERE id = ? "
+                     "AND verdict IN ('suspect', 'spam')", (report_id,)).fetchone()
+    if r is None:
+        return False
+    conn.execute("UPDATE reports SET verdict = 'ok' WHERE id = ?", (report_id,))
+    conn.execute(
+        "INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, input) VALUES (?, ?, ?, 'summarize', ?)",
+        (new_id(), r["id"], r["problem_group_id"], json.dumps({"image_path": r["image_path"], "notes": r["notes"]})))
+    return True
+
+
+def confirm_spam(conn: sqlite3.Connection, report_id: str) -> bool:
+    cur = conn.execute("UPDATE reports SET verdict = 'spam' WHERE id = ? AND verdict IN ('suspect', 'spam')",
+                       (report_id,))
+    return cur.rowcount == 1

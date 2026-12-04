@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0E0E0E">
+<title>Live map · Rouute · {{ municipality }}</title>
+<link rel="icon" href="/static/img/icon-192.png" type="image/png">
+<link rel="stylesheet" href="/static/css/site.css">
+<style>
+  :root { --bg:#0E0E0E; --card:#171716; --line:#2c2c2a; --ink:#F2F1EE; --mute:#9A9A96; --sig1:#FF1F1F; --sig2:#C8000B; --ok:#5eead4; --warn:#ffb454; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--ink);
+    font:clamp(15px,1.25vw,24px)/1.4 var(--text); }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  .hud { position:fixed; pointer-events:none; }
+  #title { left:3vw; top:3vh; }
+  #title .brand { display:flex; align-items:center; gap:.6em; font-family:var(--display); font-weight:800; letter-spacing:.02em; font-size:1.3em; }
+  #title .brand i { width:1.3em; height:1.3em; border-radius:.35em; background:linear-gradient(180deg,var(--sig1),var(--sig2)); display:block; box-shadow:0 0 28px #ff1f1f77; }
+  #title .sub { color:var(--mute); margin-top:.2em; }
+  #count { font-family:var(--display); font-size:5.5em; font-weight:800; line-height:1; margin-top:.15em; letter-spacing:-.03em;
+    background:linear-gradient(180deg,var(--sig1),var(--sig2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #count small { display:block; font:500 .2em/1.6 var(--mono); letter-spacing:.14em; text-transform:uppercase; -webkit-text-fill-color:var(--mute); }
+  #reading { margin-top:.8em; color:var(--ink); font:500 .95em var(--mono); opacity:0; transition:opacity .6s; }
+  #reading.on { opacity:1; animation:blink 1.6s ease-in-out infinite; }
+  #reading::before { content:""; display:inline-block; width:.6em; height:.6em; border-radius:50%; background:var(--sig1); margin-right:.6em; box-shadow:0 0 12px var(--sig1); }
+  @keyframes blink { 50% { opacity:.45; } }
+  #legend { right:2.5vw; top:3vh; background:#171716cc; border:1px solid var(--line); border-radius:6px; padding:.9em 1.1em; backdrop-filter:blur(6px); }
+  #legend div { display:flex; align-items:center; gap:.6em; padding:.12em 0; white-space:nowrap; }
+  #legend b { width:.8em; height:.8em; border-radius:50%; display:block; }
+  #legend span { margin-left:auto; padding-left:1.2em; color:var(--mute); font-family:var(--mono); font-variant-numeric:tabular-nums; }
+  #key { right:2.5vw; bottom:3vh; color:var(--mute); text-align:right; font:400 .8em/1.5 var(--mono); }
+  #empty { left:50%; top:50%; transform:translate(-50%,-50%); text-align:center; max-width:28em; opacity:0; transition:opacity .8s; }
+  #empty.on { opacity:1; }
+  #empty h2 { font-family:var(--display); font-size:1.8em; margin:0 0 .3em; letter-spacing:-.01em; }
+  #empty p { color:var(--mute); margin:0; }
+  #tip { position:fixed; display:none; max-width:30em; background:#171716f2; border:1px solid var(--line); border-radius:6px; padding:.8em 1em; pointer-events:none; box-shadow:0 10px 40px #000a; z-index:5; }
+  #tip h4 { margin:0 0 .3em; font-size:1.05em; }
+  #tip .k { color:var(--mute); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="title">
+  <div class="brand"><i></i> Rouute</div>
+  <div class="sub">Every report, understood by AI on a phone</div>
+  <div id="count">0<small>reports</small></div>
+  <div id="reading">AI is reading <span id="rn"></span></div>
+</div>
+<div class="hud" id="legend"></div>
+<div class="hud" id="empty"><h2>Waiting for the first report</h2><p>The map fills in as soon as the AI has read a report. Send one from your phone and watch it land.</p></div>
+<div class="hud" id="key">link = about to merge &middot; hover a dot for its merge halo<br>M all halos &middot; F or double-click fullscreen</div>
+<div id="tip"></div>
+<script>const COLORS = ["#FF4D4D","#2aa7ff","#ffb454","#3ee0b0","#b794f6","#f6e05e","#ff8fd8","#7ee081","#5eead4","#fb923c","#93c5fd","#c4b5fd"];
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const tip = document.getElementById("tip");
+const DOT = 7, MIN_SEP = 22, HALO_MAX_PX = 60, GLIDE_MS = 800, FLY_MS = 1600, PAD = .12;
+let pairs = [], halosAll = false, W, H, pts = new Map(), domains = [], mouse = null, total = 0, shown = 0, first = true;
+let haloR = 0, cam = null, font = "";
+const ease = t => 1 - Math.pow(1 - t, 4);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const col = d => COLORS[Math.max(0, domains.indexOf(d)) % COLORS.length];
+const hex = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, "0");
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  font = getComputedStyle(document.body).fontFamily; relayout(false);
+}
+addEventListener("resize", resize);
+addEventListener("mousemove", e => mouse = { x: e.clientX, y: e.clientY });
+addEventListener("mouseleave", () => mouse = null);
+const toggleFs = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+addEventListener("dblclick", toggleFs);
+addEventListener("keydown", e => { if (e.key === "m" || e.key === "M") halosAll = !halosAll; if (e.key === "f" || e.key === "F") toggleFs(); });
+
+// Camera: fit the reports' bounding box (or the anchors when there are none) with padding, uniform scale.
+function fitCamera() {
+  const rep = [...pts.values()].filter(p => p.kind === "report" && p.x != null);
+  const src = rep.length ? rep : [...pts.values()].filter(p => p.kind === "category");
+  if (!src.length) return null;
+  const xs = src.map(p => p.x), ys = src.map(p => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const bw = Math.max(x1 - x0, .25), bh = Math.max(y1 - y0, .25);
+  const mx = W * .06, my = H * .1, aw = W - 2 * mx, ah = H - 2 * my;
+  const k = Math.min(aw / (bw * (1 + 2 * PAD)), ah / (bh * (1 + 2 * PAD)));
+  return { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+}
+const toScreen = (x, y) => [W / 2 + (x - cam.cx) * cam.k, H / 2 - (y - cam.cy) * cam.k];
+
+// Targets in screen px, then a simple minimum-separation relaxation among reports.
+function relayout(animate) {
+  cam = fitCamera(); if (!cam) return;
+  const now = performance.now(), all = [...pts.values()].filter(p => p.x != null);
+  for (const p of all) { const [tx, ty] = toScreen(p.x, p.y); p.tx = tx; p.ty = ty; }
+  const rep = all.filter(p => p.kind === "report");
+  for (let it = 0; it < 40; it++) {
+    let moved = false;
+    for (let i = 0; i < rep.length; i++) for (let j = i + 1; j < rep.length; j++) {
+      const a = rep[i], b = rep[j]; let dx = b.tx - a.tx, dy = b.ty - a.ty, d = Math.hypot(dx, dy);
+      if (d >= MIN_SEP) continue;
+      if (d < .01) { const g = (i * 7 + j) % 6.28; dx = Math.cos(g); dy = Math.sin(g); d = 1; }
+      const push = (MIN_SEP - d) / 2 + .01; dx /= d; dy /= d;
+      a.tx -= dx * push; a.ty -= dy * push; b.tx += dx * push; b.ty += dy * push; moved = true;
+    }
+    if (!moved) break;
+  }
+  for (const p of all) {
+    if (p.sx == null) { p.sx = p.fromX ?? W / 2; p.sy = p.fromY ?? H / 2; }
+    if (animate) { p.ax = p.sx; p.ay = p.sy; p.at = now; p.dur = p.fresh ? FLY_MS : GLIDE_MS; }
+    else { p.ax = p.sx = p.tx; p.ay = p.sy = p.ty; p.at = now - 1e6; }
+    p.arrive = !!p.fresh; p.fresh = false;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await (await fetch("/api/embedding-map", { cache: "no-store" })).json();
+    pairs = r.pairs || []; haloR = r.halo_radius || 0; ingest(r.points || []);
+  } catch (e) { /* keep showing last state */ }
+  setTimeout(poll, 3000);
+}
+
+function ingest(list) {
+  if (!list.length) return;
+  domains = [...new Set(list.filter(p => p.kind === "category").map(p => p.domain))].sort();
+  let changed = first;
+  const sig = p => p.x == null ? "-" : p.x.toFixed(5) + "," + p.y.toFixed(5);
+  for (const p of list) {
+    let o = pts.get(p.id);
+    if (!o) {
+      o = { ...p }; pts.set(p.id, o); changed = true;
+      if (!first && p.kind === "report" && p.x != null) { o.fresh = true; o.fromX = W / 2; o.fromY = H / 2; }
+    } else {
+      const wasPending = o.pending && p.x != null, moved = sig(o) !== sig(p);
+      Object.assign(o, p);
+      if (wasPending) { o.fresh = true; o.sx = o.cx ?? W / 2; o.sy = o.cy ?? H / 2; }
+      if (wasPending || moved) changed = true;
+    }
+  }
+  const rep = list.filter(p => p.kind === "report");
+  total = rep.filter(p => !p.pending).length;
+  const counts = {}; rep.forEach(p => { if (p.domain) counts[p.domain] = (counts[p.domain] || 0) + 1; });
+  document.getElementById("legend").innerHTML = domains.map(d =>
+    `<div><b style="background:${col(d)}"></b>${esc(d)}<span>${counts[d] || 0}</span></div>`).join("");
+  const pend = rep.filter(p => p.pending).length, rd = document.getElementById("reading");
+  rd.classList.toggle("on", pend > 0); document.getElementById("rn").textContent = pend > 1 ? `(${pend} reports)` : "";
+  document.getElementById("empty").classList.toggle("on", total === 0);
+  if (changed) { const f = first; first = false; relayout(!f); }
+}
+
+function frame(t) {
+  const now = performance.now();
+  ctx.clearRect(0, 0, W, H);
+  shown += (total - shown) * .12; if (Math.abs(total - shown) < .01) shown = total;
+  document.getElementById("count").firstChild.nodeValue = Math.round(shown);
+  if (!cam) { requestAnimationFrame(frame); return; }
+
+  const all = [...pts.values()], withReport = new Set();
+  for (const p of all) if (p.kind === "report") withReport.add(p.category);
+  let hover = null, hd = 1e9, pendIdx = 0;
+  // glide from the previous spot to the target; dots otherwise sit still
+  for (const p of all) {
+    if (p.pending || p.x == null || p.tx == null) continue;
+    const k = Math.min(1, (now - p.at) / (p.dur || GLIDE_MS)), e = ease(k);
+    p.px = p.ax + (p.tx - p.ax) * e; p.py = p.ay + (p.ty - p.ay) * e; p.k = k;
+  }
+  // links between near-merge pairs: the default overlay
+  for (const q of pairs) {
+    const a = pts.get(q.a), b = pts.get(q.b);
+    if (!a || !b || a.px == null || b.px == null || q.closeness <= .3) continue;
+    const full = q.closeness >= 1, cl = q.closeness, c = full ? "#FF4D4D" : "#ffb454";
+    ctx.save(); ctx.strokeStyle = hex(c, .35 + .65 * cl); ctx.lineWidth = 1.5 + 3.5 * cl; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); ctx.restore();
+  }
+  const halo = p => {
+    const c = col(p.domain), R = Math.min(HALO_MAX_PX, haloR * cam.k); if (R < 3) return;
+    ctx.fillStyle = hex(c, .12); ctx.strokeStyle = hex(c, .5); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(p.px, p.py, R, 0, 6.3); ctx.fill(); ctx.stroke();
+  };
+  if (halosAll) for (const p of all) if (p.kind === "report" && p.px != null) halo(p);
+
+  for (const p of all.sort((a, b) => (a.kind === "report") - (b.kind === "report"))) {
+    const c = col(p.domain);
+    if (p.pending) {   // the only motion besides a new point's fly-in: the AI is reading this one
+      const i = pendIdx++, ang = t / 1800 + i * 2.1, R = Math.min(W, H) * (.06 + .015 * i);
+      const x = W / 2 + Math.cos(ang) * R * 1.6, y = H / 2 + Math.sin(ang) * R; p.cx = x; p.cy = y;
+      ctx.strokeStyle = "rgba(255,77,77,.7)"; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
+      ctx.beginPath(); ctx.arc(x, y, 12 + 3 * Math.sin(t / 250), 0, 6.3); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#FF4D4D"; ctx.beginPath(); ctx.arc(x, y, 4, 0, 6.3); ctx.fill();
+      continue;
+    }
+    if (p.px == null || p.px < -20 || p.px > W + 20 || p.py < -20 || p.py > H + 20) continue;
+    const x = p.px, y = p.py;
+    p.sx = x; p.sy = y;
+    if (p.kind === "category") {
+      const used = withReport.has(p.category);
+      ctx.fillStyle = hex(c, used ? .55 : .25); ctx.beginPath(); ctx.arc(x, y, used ? 4 : 2, 0, 6.3); ctx.fill();
+      if (used) { ctx.font = "600 " + Math.max(11, W / 150) + "px " + font; ctx.fillStyle = hex(c, .6); ctx.textAlign = "center"; ctx.fillText(p.label, x, y + 20); }
+    } else {
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, DOT * 2.2);
+      gr.addColorStop(0, hex(c, .6)); gr.addColorStop(1, hex(c, 0));
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, DOT * 2.2, 0, 6.3); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, DOT * .5 + 1, 0, 6.3); ctx.fill();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, DOT * .5 - 1, 0, 6.3); ctx.fill();
+      if (p.arrive && p.k < 1) {   // one-time ring for a new point
+        ctx.strokeStyle = hex(c, 1 - p.k); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, DOT + p.k * 40, 0, 6.3); ctx.stroke();
+      }
+    }
+    if (mouse) { const d = Math.hypot(mouse.x - x, mouse.y - y), lim = p.kind === "report" ? 16 : 10;
+      if (d < lim && d < hd - (p.kind === "report" ? 100 : 0)) { hd = d; hover = p; } }
+  }
+  if (hover) {
+    if (hover.kind === "report" && !halosAll) halo(hover);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hover.sx, hover.sy, DOT + 4, 0, 6.3); ctx.stroke();
+    if (hover.kind === "category" && !withReport.has(hover.category)) {
+      ctx.font = "600 " + Math.max(12, W / 140) + "px " + font; ctx.fillStyle = hex(col(hover.domain), .9); ctx.textAlign = "center";
+      ctx.fillText(hover.label, hover.sx, hover.sy + 22);
+    }
+    const s = hover.summary || {};
+    const row = (k, v) => v ? `<div><span class="k">${k}:</span> ${esc(v)}</div>` : "";
+    tip.innerHTML = `<h4 style="color:${col(hover.domain)}">${esc(hover.category || "Unclassified")}</h4>` +
+      (hover.kind === "report" ? row("Object", s.object) + row("Problem", s.problem) + row("Severity", s.severity) + row("Setting", s.setting)
+        + `<div class="k">${esc(hover.created_at ? new Date(hover.created_at).toLocaleTimeString() : "")}</div>` : `<div class="k">${esc(hover.domain)}</div>`);
+    tip.style.display = "block";
+    tip.style.left = Math.min(mouse.x + 20, W - tip.offsetWidth - 10) + "px"; tip.style.top = Math.min(mouse.y + 20, H - tip.offsetHeight - 10) + "px";
+  } else tip.style.display = "none";
+  requestAnimationFrame(frame);
+}
+resize(); poll(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

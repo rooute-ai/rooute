@@ -5,7 +5,7 @@
 {% endblock %}
 {% block content %}
 {% set g = t.group %}
-{% set labels = {'assigned': 'Assigned', 'accepted': 'Accepted', 'rejected': 'Rejected', 'escalated': 'Escalated', 'closed': 'Closed', 'reopened': 'Reopened', 'created': 'Reported'} %}
+{% set labels = {'assigned': 'Assigned', 'accepted': 'Accepted', 'rejected': 'Rejected', 'escalated': 'Escalated', 'closed': 'Closed', 'reopened': 'Reopened', 'created': 'Reported', 'merged': 'Report added'} %}
 {% set resolutions = {'fixed': 'Fixed', 'wont_fix': "Won't fix", 'not_municipal': 'Not municipal', 'private_property': 'Private property', 'duplicate': 'Duplicate', 'not_found': 'Not found'} %}
 <section class="ticket-head rise">
   <a class="caption back" href="/admin">← Queue</a>
@@ -78,6 +78,7 @@
 
     {% if t.live %}
     <h2 class="h2 small" style="margin-top:36px">Act</h2>
+    <p><button class="btn small ghost" type="button" data-merge="{{ g['id'] }}">Add to group</button></p>
 
     <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
       <input type="hidden" name="action" value="assigned">
@@ -142,6 +143,7 @@
     {% endif %}
   </aside>
 </section>
+{% include "admin_merge_modal.html" %}
 {% endblock %}
 {% block scripts %}
   <script src="/static/vendor/leaflet/leaflet.js"></script>

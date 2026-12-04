@@ -8,6 +8,18 @@ services:
       - rooute-data:/data
     restart: unless-stopped
 
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    env_file: .env
+    environment:
+      ROUUTE_DATA_DIR: /data
+    volumes:
+      - rooute-data:/data
+    depends_on:
+      - rooute
+    restart: unless-stopped
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}

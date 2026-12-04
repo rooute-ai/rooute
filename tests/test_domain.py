@@ -55,7 +55,7 @@ def test_new_report_starts_its_own_group_with_created_event(conn):
     assert repo.latest_action(conn, gid) == "created"
     assert repo.public_status("created") == "looking_for_owner"
     jobs = conn.execute("SELECT kind FROM ai_jobs WHERE report_id = ?", (rid,)).fetchall()
-    assert [j["kind"] for j in jobs] == ["summarize"]
+    assert [j["kind"] for j in jobs] == ["describe"]
 
 
 def test_status_follows_latest_event(conn):
