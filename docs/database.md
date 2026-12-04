@@ -11,6 +11,7 @@ erDiagram
     CITIZEN ||--o{ REPORT : submits
     REPORT ||--|| PROBLEM_GROUP : "starts its own"
     PROBLEM_GROUP |o--o{ PROBLEM_GROUP : "merged into (older wins)"
+    PROBLEM_GROUP |o--o{ PROBLEM_GROUP : "recurrence of"
     PROBLEM_GROUP ||--o{ PROBLEM_EVENT : "workflow ledger"
     CATEGORY ||--o{ REPORT : "triaged as"
     CATEGORY ||--o{ PROBLEM_GROUP : "is a"
@@ -43,6 +44,7 @@ erDiagram
         int category_id FK "this report's triage"
         float category_distance
         int pain "1-10, what THIS person suffers"
+        text intake "new_group | joined | joined_silently | stale | reopened | recurrence"
         timestamp created_at
     }
     PROBLEM_GROUP {
@@ -64,14 +66,17 @@ erDiagram
         uuid merged_into_group_id FK "set once, never cleared"
         float merge_distance
         timestamp merged_at
+        uuid recurrence_of_group_id FK "previous occurrence of the same thing"
         timestamp created_at
     }
     PROBLEM_EVENT {
         int seq PK
         uuid problem_group_id FK
-        text action "created | assigned | accepted | rejected | escalated | closed | reopened"
+        text action "created | assigned | accepted | rejected | escalated | nudged | closed | reopened"
         text resolution "for closed: fixed | wont_fix | not_municipal | private_property | duplicate | not_found"
         text image_path "for closed: optional proof photo"
+        text fix_type "for closed: permanent | temporary | none"
+        date fix_expected_until "for closed: how long a temporary fix should hold"
         text actor_type "system | ai | user | citizen"
         uuid actor_user_id FK
         uuid job_id FK
@@ -90,6 +95,9 @@ erDiagram
         int default_effort
         int default_cost
         int group_radius_m
+        int silence_hours "while being fixed, new reports join quietly"
+        int stale_hours "right after a close, new reports are probably stale"
+        bool recurs "can the same thing normally break again"
         blob embedding
     }
     DEPARTMENT {
@@ -158,6 +166,34 @@ Nothing is cached or stored twice.
 
 A new report can join a group that is already being handled. The citizen then immediately sees the report count, the department, the plan, `plan_due_at` and the latest public comments.
 
+## Re-reports, stale reports, silence and recurrence
+
+Each category has three settings:
+
+| Setting | Meaning | Toilet | Street light | Pothole |
+|---|---|---|---|---|
+| `silence_hours` | While it's being fixed, new reports join quietly for this long after the department was last told | 4 h | 72 h | 7 d |
+| `stale_hours` | Right after a close, a new report is probably stale (the person saw it before the fix) | 1 h | 24 h | 48 h |
+| `recurs` | Can the same thing normally break again? | yes | yes | no |
+
+The values above are examples; `seed/categories.csv` does not have them yet.
+
+When closing, staff record `fix_type` (permanent, temporary, none) and, for a temporary fix, optionally `fix_expected_until`.
+
+What happens when a new report matches a group (recorded once on `REPORT.intake`):
+
+| Group state | Outcome | Department notified? |
+|---|---|---|
+| Open, not yet accepted | Joins; pain sum and priority go up | Only through queue order |
+| Being fixed, within silence time | Joins silently | No |
+| Being fixed, silence time over | Joins + `nudged` event ("still reported after 4 h"); silence restarts | Yes, once |
+| Closed, within stale window | Citizen is asked "Fixed 40 min ago. Is it broken again?" No or no answer → `stale`, attached silently. Yes → handled like the rows below | No, unless "yes" |
+| Closed with a temporary fix | `reopened` | Yes |
+| Closed with a permanent fix, `recurs` = yes | New group with `recurrence_of_group_id` pointing to the old one | Yes, as a new problem |
+| Closed with a permanent fix, `recurs` = no | `reopened`: the fix didn't hold | Yes |
+
+Silence is computed (last `assigned` or `nudged` event + `silence_hours`); no timer is stored. The recurrence chain ("this toilet clogged 5 times this month") is a signal that a permanent fix is needed and is available to the dashboard sort.
+
 ## Derived values (computed, never stored)
 
 | Question | Answer |
@@ -183,10 +219,9 @@ No score is stored. The dashboard reads a read-only view, `problem_queue`, with 
 - Can staff change a group's category, effort or cost, and how is that recorded?
 - Can a human split a wrongly merged report back out of a group?
 - Reports only match within the same category. What if the AI puts two reports of the same thing in different categories?
-- Should a new report on a recently closed group reopen it?
 - Category choice: embedding distance only, or an LLM picks from the 5 nearest?
 - Should matching widen the radius by the report's `accuracy_m`?
-- Should citizens confirm "is it actually fixed?" after a problem is closed?
+- Fill in `silence_hours`, `stale_hours` and `recurs` for all 100 categories.
 - External contacts (contractors, utility companies) on a problem group?
 - Can staff from other departments comment on a problem they don't own?
 - Staff sign-in method (magic link or password).
