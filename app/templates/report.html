@@ -42,7 +42,7 @@
     <div class="num">02</div>
     <div>
       <h2 class="h2">Location</h2>
-      <p class="caption" style="margin:6px 0 16px">Find yourself, then drag the pin to the exact spot.</p>
+      <p class="caption" style="margin:6px 0 16px">Taken from the photo or your phone. Drag the pin only if it is wrong.</p>
       <div class="row" style="margin-bottom:14px">
         <button type="button" class="btn ghost" id="locate-btn" style="width:auto"><span id="locate-label">Use my location</span> <span class="arrow">↗</span></button>
       </div>
@@ -88,5 +88,6 @@
   {% if turnstile_site_key %}
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   {% endif %}
+  <script src="/static/js/exif.js"></script>
   <script src="/static/js/report.js"></script>
 {% endblock %}

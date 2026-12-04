@@ -1,4 +1,8 @@
-/* Citizen report form: photo preview, location (GPS, then drag the map under a fixed pin), submit gating. */
+/* Citizen report form. Location comes from, in order of preference:
+ *   1. the photo's own GPS tags (where the photo was taken), read in the browser,
+ *   2. the phone's location, requested automatically when the page opens,
+ *   3. the map, where the citizen places the pin by hand (only when 1 and 2 are unavailable).
+ * A position the citizen sets by hand always wins over automatic sources. */
 (function () {
   "use strict";
 
@@ -18,8 +22,107 @@
   var photoPreview = document.getElementById("photo-preview");
   var photoDrop = document.getElementById("photo-drop");
 
+  var SOURCE_LABELS = {
+    exif: "From the photo",
+    gps: "From your phone",
+    manual: "Set by you"
+  };
+
   var hasPhoto = false;
-  var hasLocation = false;
+  var source = null;           // "exif" | "gps" | "manual" | null (no location yet)
+  var programmatic = false;    // true while the code itself moves the map
+
+  /* ---- Map: the report location is the centre under the fixed pin ---- */
+  var startWithSaved = latInput.value && lngInput.value;
+  if (startWithSaved) source = "manual";
+
+  var map = L.map("map", { zoomControl: true, attributionControl: true })
+    .setView(
+      startWithSaved ? [parseFloat(latInput.value), parseFloat(lngInput.value)] : [20, 0],
+      startWithSaved ? 17 : 2
+    );
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+
+  // The centre under the pin is the location. Any move the code did not make is the citizen's own.
+  function writeCentre() {
+    var c = map.getCenter();
+    latInput.value = c.lat.toFixed(6);
+    lngInput.value = c.lng.toFixed(6);
+    updateText();
+    refresh();
+  }
+
+  map.on("moveend", function () {
+    if (programmatic) return;
+    source = "manual";
+    accInput.value = "";
+    writeCentre();
+  });
+
+  // Put the pin at a known position (photo, phone or the citizen's own button press).
+  function placeAt(lat, lng, zoom, src, accuracy) {
+    source = src;
+    accInput.value = accuracy ? String(Math.round(accuracy)) : "";
+    programmatic = true;
+    map.setView([lat, lng], zoom, { animate: false });
+    programmatic = false;
+    writeCentre();
+  }
+
+  function updateText() {
+    if (source === null) {
+      coordsText.textContent = "No location yet";
+      accText.textContent = "";
+      return;
+    }
+    coordsText.textContent = latInput.value + ", " + lngInput.value;
+    var parts = [SOURCE_LABELS[source]];
+    if (accInput.value) parts.push("±" + accInput.value + " m");
+    accText.textContent = parts.join(" · ");
+  }
+
+  /* ---- Phone location ---- */
+  function setLocateBusy(busy) {
+    locateBtn.disabled = busy;
+    locateLabel.textContent = busy ? "Locating…" : "Use my location";
+  }
+
+  // automatic: on page open, and only while no better source has placed the pin.
+  // Pressing the button is an explicit request and always places the pin.
+  function locate(automatic) {
+    if (!navigator.geolocation) {
+      if (!automatic) coordsText.textContent = "This device cannot share its location. Drag the map under the pin.";
+      return;
+    }
+    if (automatic && source !== null) return;
+    setLocateBusy(true);
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      setLocateBusy(false);
+      if (automatic && source !== null) return; // a photo or a manual pin arrived first
+      placeAt(pos.coords.latitude, pos.coords.longitude,
+        pos.coords.accuracy < 300 ? 18 : 16, "gps", pos.coords.accuracy);
+    }, function () {
+      setLocateBusy(false);
+      if (source === null) {
+        coordsText.textContent = "We could not find your location. Drag the map under the pin.";
+      }
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+
+  locateBtn.addEventListener("click", function () { locate(false); });
+
+  /* ---- Photo location (EXIF GPS), read in the browser so nothing is uploaded first ---- */
+  function readPhotoLocation(file) {
+    if (!file || !file.arrayBuffer || !window.RouuteExif) return;
+    file.arrayBuffer().then(function (buffer) {
+      var gps = window.RouuteExif.readGps(buffer);
+      // The photo's position beats the phone's, but never overrides a pin the citizen set.
+      if (gps && source !== "manual") placeAt(gps.lat, gps.lng, 18, "exif", null);
+    }).catch(function () { /* unreadable photo: fall back to the phone or the map */ });
+  }
 
   /* ---- Photo ---- */
   photoInput.addEventListener("change", function () {
@@ -35,82 +138,14 @@
       photoPreview.hidden = false;
       photoDrop.classList.add("has-photo");
       hasPhoto = true;
+      readPhotoLocation(file);
     }
     refresh();
-  });
-
-  /* ---- Map: the report location is the centre under the fixed pin ---- */
-  var startWithSaved = latInput.value && lngInput.value;
-  var startLat = startWithSaved ? parseFloat(latInput.value) : 20;
-  var startLng = startWithSaved ? parseFloat(lngInput.value) : 0;
-  var startZoom = startWithSaved ? 17 : 2;
-
-  var map = L.map("map", { zoomControl: true, attributionControl: true })
-    .setView([startLat, startLng], startZoom);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  }).addTo(map);
-
-  // The user has positioned the map: from now on the centre is the report location.
-  function adoptCentre() {
-    var c = map.getCenter();
-    latInput.value = c.lat.toFixed(6);
-    lngInput.value = c.lng.toFixed(6);
-    hasLocation = true;
-    updateText();
-    refresh();
-  }
-
-  map.on("dragend zoomend", function () {
-    if (userMoved) adoptCentre();
-  });
-
-  // Only count moves made by the user or by a successful GPS fix, not the initial setView.
-  var userMoved = false;
-  map.on("dragstart", function () { userMoved = true; });
-  map.on("zoomstart", function () { if (hasLocation) userMoved = true; });
-
-  if (startWithSaved) {
-    userMoved = true;
-    hasLocation = true;
-  }
-
-  function updateText() {
-    if (!hasLocation) {
-      coordsText.textContent = "No location yet";
-      accText.textContent = "";
-      return;
-    }
-    coordsText.textContent = latInput.value + ", " + lngInput.value;
-    accText.textContent = accInput.value ? "±" + accInput.value + " m" : "";
-  }
-
-  /* ---- GPS ---- */
-  locateBtn.addEventListener("click", function () {
-    if (!navigator.geolocation) {
-      coordsText.textContent = "This device cannot share its location";
-      return;
-    }
-    locateBtn.disabled = true;
-    locateLabel.textContent = "Locating…";
-    navigator.geolocation.getCurrentPosition(function (pos) {
-      locateBtn.disabled = false;
-      locateLabel.textContent = "Use my location";
-      userMoved = true;
-      accInput.value = Math.round(pos.coords.accuracy);
-      map.setView([pos.coords.latitude, pos.coords.longitude],
-        pos.coords.accuracy < 300 ? 18 : 16);
-      adoptCentre();
-    }, function () {
-      locateBtn.disabled = false;
-      locateLabel.textContent = "Use my location";
-      coordsText.textContent = "Location was not shared. Drag the map under the pin.";
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
 
   /* ---- Submit gating ---- */
   function refresh() {
+    var hasLocation = source !== null;
     submitBtn.disabled = !(hasPhoto && hasLocation);
     if (!hasPhoto && !hasLocation) submitLabel.textContent = "Add a photo and a location to send";
     else if (!hasPhoto) submitLabel.textContent = "Add a photo to send";
@@ -123,6 +158,12 @@
     submitLabel.textContent = "Sending…";
   });
 
+  // Start: a saved location (e.g. after a validation error) is kept; otherwise ask the phone.
   updateText();
   refresh();
+  if (startWithSaved) {
+    accText.textContent = SOURCE_LABELS.manual;
+  } else {
+    locate(true);
+  }
 })();
