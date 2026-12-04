@@ -90,14 +90,11 @@ async def submit_report(
     if not verify_turnstile(cfg, cf_turnstile_response, client_ip):
         errors.append("The security check failed. Please try again.")
 
+    notes = notes.strip()[:1000]
     raw = b""
-    if photo is None or not photo.filename:
-        errors.append("Please add a photo of the problem.")
-    else:
+    if photo is not None and photo.filename:
         raw = await photo.read(cfg.max_upload_bytes + 1)
-        if not raw:
-            errors.append("Please add a photo of the problem.")
-        elif len(raw) > cfg.max_upload_bytes:
+        if len(raw) > cfg.max_upload_bytes:
             errors.append("The photo is too large (15 MB max).")
 
     lat_f = lng_f = float("nan")
@@ -117,10 +114,11 @@ async def submit_report(
     if accuracy_f is not None and accuracy_f > cfg.max_location_accuracy_m:
         errors.append("Your location is too imprecise. Move somewhere open and try again.")
 
-    notes = notes.strip()[:1000]
+    if not raw and not notes:
+        errors.append("Please add a photo or describe the problem in words.")
 
-    image_name = ""
-    if not errors:
+    image_name = ""  # '' = no photo; every page and stage treats it as absent
+    if not errors and raw:
         try:
             image_name = save_report_image(raw, cfg.images_dir)
         except InvalidImage as exc:
@@ -137,6 +135,22 @@ async def submit_report(
     response.set_cookie(CITIZEN_COOKIE, citizen_id, max_age=5 * 365 * 24 * 3600,
                         httponly=True, samesite="lax", secure=cfg.public_base_url.startswith("https://"))
     return response
+
+
+@app.get("/r/{report_id}.json", include_in_schema=False)
+def tracker_json(request: Request, report_id: str, conn: DB) -> Response:
+    """Live data for the tracker page. Same capability as the page: knowing the id is enough."""
+    if not UUID_RE.fullmatch(report_id):
+        raise HTTPException(404)
+    view = repo.tracker_view(conn, report_id)
+    if view is None:
+        raise HTTPException(404)
+    body = repo.tracker_json(view)
+    etag = f'"{body["version"]}"'
+    headers = {"Cache-Control": "no-store", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(json.dumps(body), media_type="application/json", headers=headers)
 
 
 @app.get("/r/{report_id}", response_class=HTMLResponse)

@@ -2,10 +2,12 @@
 {% block title %}Report{% endblock %}
 {% block content %}
 {% set r = view.report %}
-<section class="tracker-grid" style="padding-top:48px">
+<section class="tracker-grid" style="padding-top:48px" id="live" data-url="/r/{{ r['id'] }}.json">
   <div class="rise">
-    <p class="caption">Reported {{ r['created_at'][:16].replace('T', ' ') }} UTC</p>
-    <h1 class="status-word" style="margin-top:14px"><span class="dot{% if view.status == 'closed' %} off{% endif %}"></span>{{ view.status_label }}</h1>
+    <p class="caption">Reported {{ r['created_at'][:16].replace('T', ' ') }} UTC
+      <span class="live-ind" id="live-ind" hidden><span class="live-dot"></span><span id="live-text">Live</span></span></p>
+    <h1 class="status-word" style="margin-top:14px" aria-live="polite"><span class="dot{% if view.status == 'closed' %} off{% endif %}" id="status-dot"></span><span id="status-label">{{ view.status_label }}</span></h1>
+    <div id="lede" aria-live="polite">
     {% if view.status == 'with_department' %}
     <p class="lede" style="margin-top:22px">The responsible department has this problem{% if view.plan_due_at %} and expects to fix it by {{ view.plan_due_at }}{% else %} and will solve it as soon as possible{% endif %}.</p>
     {% elif view.status == 'closed' %}
@@ -13,9 +15,9 @@
     {% else %}
     <p class="lede" style="margin-top:22px">We are finding the department that can solve this. Your report stays on file until it reaches them.</p>
     {% endif %}
-    {% if view.report_count > 1 %}
-    <p class="caption" style="margin-top:18px">{{ view.report_count }} people reported this problem</p>
-    {% endif %}
+    </div>
+    <p class="caption" id="count" aria-live="polite" style="margin-top:18px"{% if view.report_count <= 1 %} hidden{% endif %}>{{ view.report_count }} people reported this problem</p>
+    <p class="caption" id="ai-progress" aria-live="polite" style="margin-top:12px"{% if not view.pending %} hidden{% endif %} data-stage="{{ view.stage }}">{% if view.pending %}AI is reading your report: {{ {'describing': 'looking at the photo', 'checking': 'checking it', 'routing': 'finding the department', 'summarising': 'writing a summary', 'embedding': 'filing it with similar problems'}[view.stage] }}…{% endif %}</p>
   </div>
 
   <div class="side rise d1">
@@ -31,21 +33,28 @@
     <div><dt class="caption">Report</dt><dd>{{ r['id'][:8] }}</dd></div>
     <div><dt class="caption">Location</dt><dd>{{ '%.5f'|format(r['lat']) }}, {{ '%.5f'|format(r['lng']) }}</dd></div>
     <div><dt class="caption">Your notes</dt><dd>{{ r['notes'] or '—' }}</dd></div>
-    <div><dt class="caption">Type</dt><dd>{{ r['category_name'] or 'Being identified' }}</dd></div>
+    <div><dt class="caption">Type</dt><dd id="category" aria-live="polite">{{ r['category_name'] or 'Being identified' }}</dd></div>
   </dl>
 
-  {% if view.status_description or view.plan %}
-  <div>
-    <h2 class="h2">Where it stands</h2>
-    {% if view.status_description %}<p class="lede" style="margin-top:12px">{{ view.status_description }}</p>{% endif %}
-    {% if view.plan %}<p style="margin-top:12px"><span class="caption">Plan</span><br>{{ view.plan }}</p>{% endif %}
+  <div id="ai-read" aria-live="polite"{% if not view.ai_read %} hidden{% endif %}>
+    <h2 class="h2">What the AI read</h2>
+    <dl class="meta" style="margin:12px 0 0">
+      {% for key, label in [('object', 'Object'), ('problem', 'Problem'), ('severity', 'Severity'), ('setting', 'Setting')] %}
+      <div><dt class="caption">{{ label }}</dt><dd data-ai="{{ key }}">{{ view.ai_read[key] if view.ai_read else '' }}</dd></div>
+      {% endfor %}
+    </dl>
   </div>
-  {% endif %}
 
-  <div>
+  <div id="standing" aria-live="polite"{% if not (view.status_description or view.plan) %} hidden{% endif %}>
+    <h2 class="h2">Where it stands</h2>
+    <p class="lede" id="standing-desc" style="margin-top:12px"{% if not view.status_description %} hidden{% endif %}>{{ view.status_description or '' }}</p>
+    <p id="standing-plan" style="margin-top:12px"{% if not view.plan %} hidden{% endif %}><span class="caption">Plan</span><br><span id="standing-plan-text">{{ view.plan or '' }}</span></p>
+  </div>
+
+  <div aria-live="polite">
     <h2 class="h2">Journey</h2>
     {% if view.journey %}
-    <ol class="journey">
+    <ol class="journey" id="journey">
       {% for item in view.journey %}
       <li>
         <span class="caption">{{ item.at[:16].replace('T', ' ') }} · {{ 'comment' if item.kind == 'comment' else 'update' }}</span>
@@ -54,7 +63,7 @@
       {% endfor %}
     </ol>
     {% else %}
-    <p class="caption" style="margin:10px 0 0">Updates appear here as the report moves between departments.</p>
+    <p class="caption" id="journey-empty" style="margin:10px 0 0">Updates appear here as the report moves between departments.</p>
     {% endif %}
   </div>
 
@@ -68,6 +77,7 @@
 </section>
 {% endblock %}
 {% block scripts %}
+<script src="/static/js/tracker.js" defer></script>
 <script>
   document.getElementById("copy-btn").addEventListener("click", function () {
     var input = document.getElementById("share-url");

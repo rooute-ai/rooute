@@ -217,14 +217,18 @@
   }
 
   /* ---- Submit gating ---- */
+  // A photo or a written description is enough; the location is always required.
   function refresh() {
     var hasLocation = source !== null;
-    submitBtn.disabled = !(hasPhoto && hasLocation) || adjusting;
-    if (!hasPhoto && !hasLocation) submitLabel.textContent = "Add a photo to send";
-    else if (!hasPhoto) submitLabel.textContent = "Add a photo to send";
+    var hasNotes = !!(notesInput && notesInput.value.trim());
+    submitBtn.disabled = !((hasPhoto || hasNotes) && hasLocation) || adjusting;
+    if (!hasPhoto && !hasNotes && !hasLocation) submitLabel.textContent = "Add a photo or a description, and a location";
+    else if (!hasPhoto && !hasNotes) submitLabel.textContent = "Add a photo or describe the problem";
     else if (!hasLocation) submitLabel.textContent = "Set the location to send";
     else submitLabel.textContent = "Send report";
   }
+
+  notesInput.addEventListener("input", refresh);
 
   form.addEventListener("submit", function () {
     submitBtn.disabled = true;

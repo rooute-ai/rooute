@@ -548,3 +548,13 @@ table.queue .mono { font-family: var(--mono); }
 .place-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
 .place-coords { font-family: var(--mono); font-size: 20px; letter-spacing: .02em; }
 .place-line a { color: var(--ink); }
+/* Live-updating tracker */
+.live-ind { margin-left: 10px; white-space: nowrap; }
+.live-ind .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1a9c4b;
+  margin-right: 6px; vertical-align: 1px; }
+.live-ind.offline .live-dot { background: var(--signal-bottom); }
+@media (prefers-reduced-motion: no-preference) {
+  .live-ind:not(.offline) .live-dot { animation: live-pulse 2s ease-in-out infinite; }
+  .journey li.fresh { animation: rise .6s var(--ease) both; }
+}
+@keyframes live-pulse { 50% { opacity: .35; } }
