@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Report {{ report.id }}{% endblock %}
+{% block content %}
+<section class="tracker-grid" style="padding-top:48px">
+  <div class="rise">
+    <p class="caption">Reported {{ report.created_at[:16].replace('T', ' ') }} UTC</p>
+    <h1 class="status-word" style="margin-top:14px"><span class="dot"></span>{{ status_label }}</h1>
+    {% if report.problem_status == 'with_department' %}
+    <p class="lede" style="margin-top:22px">The responsible department has this problem and will solve it as soon as possible.</p>
+    {% else %}
+    <p class="lede" style="margin-top:22px">We are finding the department that can solve this. Your report stays on file until it reaches them.</p>
+    {% endif %}
+  </div>
+
+  <div class="side rise d1">
+    {% if report.image_file %}
+    <img class="tracker-photo" src="/media/{{ report.image_file }}" alt="Photo of the reported problem" loading="lazy">
+    {% endif %}
+    <div style="margin-top:24px; max-width:200px">{{ glyph(report.id) }}</div>
+  </div>
+</section>
+
+<section class="wrap-inner" style="border-top:1px solid var(--rule); padding-top:28px; display:grid; gap:36px;">
+  <dl class="meta" style="margin:0">
+    <div><dt class="caption">Report</dt><dd>{{ report.id }}</dd></div>
+    <div><dt class="caption">Location</dt><dd>{{ '%.5f'|format(report.lat) }}, {{ '%.5f'|format(report.lng) }}</dd></div>
+    <div><dt class="caption">Your notes</dt><dd>{{ report.notes or '—' }}</dd></div>
+    <div><dt class="caption">Accuracy</dt><dd>{{ '±%d m'|format(report.accuracy_m) if report.accuracy_m is not none else '—' }}</dd></div>
+  </dl>
+
+  <div>
+    <h2 class="h2">Journey</h2>
+    <p class="caption" style="margin:10px 0 0">Routing steps appear here as the report moves between departments.</p>
+  </div>
+
+  <div>
+    <p class="caption" style="margin:0 0 10px">Keep this link to follow the report</p>
+    <div class="share">
+      <input id="share-url" readonly value="{{ public_url }}">
+      <button class="btn ghost" type="button" id="copy-btn">Copy</button>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.getElementById("copy-btn").addEventListener("click", function () {
+    var input = document.getElementById("share-url");
+    input.select();
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(location.origin + input.value);
+    }
+    this.textContent = "Copied";
+  });
+</script>
+{% endblock %}

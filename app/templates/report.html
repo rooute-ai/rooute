@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Report a problem{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="rise">
+    <p class="caption">Citizen report · takes about 30 seconds</p>
+    <h1 class="display">Report<br>a <span class="signal">problem</span></h1>
+  </div>
+  <div class="rise d2 hero-art" aria-hidden="true">
+    <div class="disc split"></div>
+  </div>
+</section>
+
+<form method="post" action="/report" enctype="multipart/form-data" id="report-form" novalidate>
+  {% if errors %}
+  <div class="errors" role="alert">
+    {% for e in errors %}<p>— {{ e }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="step">
+    <div class="num">01</div>
+    <div>
+      <h2 class="h2">Photo</h2>
+      <p class="caption" style="margin:6px 0 16px">Show the problem clearly. Location data in the photo is removed.</p>
+      <label class="photo-drop" id="photo-drop">
+        <input type="file" name="photo" accept="image/*" capture="environment" id="photo-input">
+        <img class="preview" id="photo-preview" alt="" hidden>
+        <span class="placeholder">
+          <span class="caption">Tap to take or choose</span>
+          {{ glyph("photo") }}
+          <span class="caption">JPEG · PNG · WebP</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">02</div>
+    <div>
+      <h2 class="h2">Location</h2>
+      <p class="caption" style="margin:6px 0 16px">Find yourself, then drag the pin to the exact spot.</p>
+      <div class="row" style="margin-bottom:14px">
+        <button type="button" class="btn ghost" id="locate-btn" style="width:auto"><span id="locate-label">Use my location</span> <span class="arrow">↗</span></button>
+      </div>
+      <div class="map-wrap">
+        <div class="map" id="map" role="application" aria-label="Map: move the map so the pin sits on the problem"></div>
+        <div class="pin" aria-hidden="true"></div>
+      </div>
+      <div class="coords">
+        <span class="caption" id="coords-text">No location yet</span>
+        <span class="caption" id="accuracy-text"></span>
+      </div>
+      <input type="hidden" name="lat" id="lat" value="{{ values.get('lat', '') }}">
+      <input type="hidden" name="lng" id="lng" value="{{ values.get('lng', '') }}">
+      <input type="hidden" name="accuracy" id="accuracy" value="{{ values.get('accuracy', '') }}">
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">03</div>
+    <div>
+      <h2 class="h2">Notes</h2>
+      <p class="caption" style="margin:6px 0 16px">Optional. What is it, and how bad is it?</p>
+      <label class="field">
+        <textarea name="notes" maxlength="1000" placeholder="e.g. Clogged for three days, smells badly">{{ values.get('notes', '') }}</textarea>
+      </label>
+    </div>
+  </div>
+
+  <div class="submit-bar">
+    {% if turnstile_site_key %}
+    <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="light" style="margin-bottom:24px"></div>
+    {% endif %}
+    <button class="btn" type="submit" id="submit-btn" disabled>
+      <span id="submit-label">Add your location to send</span>
+      <span class="arrow">→</span>
+    </button>
+    <p class="caption" style="margin-top:14px">Your report gets a private link. Keep it to follow what happens next.</p>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  {% if turnstile_site_key %}
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  {% endif %}
+  <script src="/static/js/report.js"></script>
+{% endblock %}

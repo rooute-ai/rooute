@@ -1,0 +1,19 @@
+services:
+  rooute:
+    build: .
+    env_file: .env
+    environment:
+      ROUUTE_DATA_DIR: /data
+    volumes:
+      - rooute-data:/data
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on:
+      - rooute
+    restart: unless-stopped
+
+volumes:
+  rooute-data:

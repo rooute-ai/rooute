@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<section style="padding:56px 0; max-width:520px">
+  <p class="caption">Admin</p>
+  <h1 class="h1" style="margin:12px 0 28px">Sign in</h1>
+  {% if error %}<div class="errors" role="alert"><p>{{ error }}</p></div>{% endif %}
+  <form method="post" action="/admin/login">
+    <label class="field">
+      <span class="caption">Password</span>
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <div style="margin-top:28px"><button class="btn" type="submit">Sign in <span class="arrow">→</span></button></div>
+  </form>
+</section>
+{% endblock %}
