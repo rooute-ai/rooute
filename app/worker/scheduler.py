@@ -3,6 +3,7 @@
 A model switch costs seconds, a call ~0.3 s. After MAX_STAGE_S on one stage we yield to any other stage that has
 work, so a long queue cannot starve the rest. Stages that use the same phone model sit next to each other in STAGES
 (describe, triage and route are all d1-3b) so rotating between them does not swap the model.
+With the cloud provider (LLM_BASE_URL set) nothing swaps, so __main__ passes max_stage_s=0: rotate after every job.
 """
 
 from __future__ import annotations

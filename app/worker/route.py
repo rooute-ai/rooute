@@ -42,7 +42,7 @@ def est_tokens(text: str) -> int:
     return len(text) // 3 + 1  # pessimistic chars-per-token for English/Czech; no tokenizer on the server
 
 
-def department_options(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, str]]:
+def department_options(conn: sqlite3.Connection, budget: int = D1_TOKEN_BUDGET) -> tuple[dict[str, str], dict[str, str]]:
     """(criteria for the model, label -> department id). Labels are department names, made unique.
     Descriptions shrink in steps until the criteria fit D1_TOKEN_BUDGET (50 departments must not 400)."""
     depts = conn.execute("SELECT id, name, description FROM departments ORDER BY name, id").fetchall()
@@ -56,7 +56,7 @@ def department_options(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[s
             short = short_description(d["description"] or "", level)
             criteria[label] = f"{d['name']}: {short}" if short else d["name"]
             ids[label] = d["id"]
-        if est_tokens(json.dumps(criteria)) <= D1_TOKEN_BUDGET:
+        if est_tokens(json.dumps(criteria)) <= budget:
             break
     return criteria, ids
 
@@ -123,7 +123,7 @@ def stage_route(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> None:
         "SELECT r.ai_summary, r.notes, r.ai_vision, c.name AS category FROM reports r "
         "LEFT JOIN categories c ON c.id = r.category_id WHERE r.id = ?", (job["report_id"],)).fetchone()
     state, rich = report_text(row)
-    criteria, ids = department_options(conn)
+    criteria, ids = department_options(conn, D1_TOKEN_BUDGET if getattr(env.phone, "small_context", True) else 10**9)
     if not criteria:
         return escalate(conn, job, {"source": "none", "reason": "no_departments"})
     probs, note = None, {}

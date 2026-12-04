@@ -69,7 +69,7 @@ def describe_photo(conn: sqlite3.Connection, env: Env, image_path: str) -> dict:
          "real_problem": {"type": "noul", "instructions": "Does the photo show a real physical municipal problem "
                           "rather than a selfie, meme, screenshot or unrelated image?"},
          "severity": {"type": "score", "instructions": "How severe is the problem shown?", "criteria": SEVERITY}},
-        images=[photo_data_url(env.images_dir / image_path)],
+        images=[photo_data_url(env.images_dir / image_path, getattr(env.phone, "image_side", 640))],
     )
     return parse_answers(answers, kinds)
 
