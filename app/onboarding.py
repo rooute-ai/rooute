@@ -1,4 +1,4 @@
-"""Admin onboarding: area, departments, problem catalogue, review.
+"""Admin onboarding: departments, problem catalogue, review.
 
 Routing is not a hand-made table. Per docs/database.md, the AI routes problems, and it
 reads each department's description to decide where a problem goes. So onboarding asks
@@ -16,7 +16,7 @@ from fastapi import APIRouter, Cookie, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
 from .db import set_setting, transaction
-from .deps import ADMIN_COOKIE, DB, is_admin, is_onboarded, municipality_area, municipality_name, render
+from .deps import ADMIN_COOKIE, DB, is_admin, is_onboarded, render
 
 router = APIRouter(prefix="/admin/setup", include_in_schema=False)
 Token = Annotated[str | None, Cookie(alias=ADMIN_COOKIE)]
@@ -35,13 +35,11 @@ def _steps(conn: sqlite3.Connection, current: str) -> list[dict]:
     departments = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
     catalogue = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
     steps = [
-        {"key": "area", "n": "01", "title": "Area", "href": "/admin/setup/area",
-         "done": municipality_area(conn) is not None},
-        {"key": "departments", "n": "02", "title": "Departments", "href": "/admin/setup/departments",
+        {"key": "departments", "n": "01", "title": "Departments", "href": "/admin/setup/departments",
          "done": departments > 0},
-        {"key": "catalogue", "n": "03", "title": "Problem types", "href": "/admin/setup/catalogue",
+        {"key": "catalogue", "n": "02", "title": "Problem types", "href": "/admin/setup/catalogue",
          "done": catalogue > 0},
-        {"key": "review", "n": "04", "title": "Review", "href": "/admin/setup/review",
+        {"key": "review", "n": "03", "title": "Review", "href": "/admin/setup/review",
          "done": is_onboarded(conn)},
     ]
     for step in steps:
@@ -60,62 +58,7 @@ def overview(request: Request, conn: DB, rouute_admin: Token = None) -> Response
                   onboarded=is_onboarded(conn), done_count=sum(s["done"] for s in steps))
 
 
-# ---------- 01 Area (stored in settings; see the note in db.py) ----------
-
-@router.get("/area")
-def area_form(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
-    if (guard := _guard(conn, rouute_admin)) is not None:
-        return guard
-    area = municipality_area(conn)
-    values = {
-        "name": municipality_name(conn, request.app.state.settings),
-        "lat": area[0] if area else "",
-        "lng": area[1] if area else "",
-        "radius": area[2] if area else 10,
-    }
-    return render(request, "setup_area.html", page="admin", steps=_steps(conn, "area"),
-                  values=values, errors=[], has_area=area is not None)
-
-
-@router.post("/area")
-def area_save(request: Request, conn: DB, rouute_admin: Token = None,
-              name: Annotated[str, Form()] = "",
-              lat: Annotated[str, Form()] = "",
-              lng: Annotated[str, Form()] = "",
-              radius: Annotated[str, Form()] = "") -> Response:
-    if (guard := _guard(conn, rouute_admin)) is not None:
-        return guard
-    errors: list[str] = []
-    name = _clean(name, 80)
-    values = {"name": name, "lat": lat, "lng": lng, "radius": radius}
-    if not name:
-        errors.append("Give the municipality a name.")
-    try:
-        lat_f, lng_f = float(lat), float(lng)
-        if not (-90 <= lat_f <= 90 and -180 <= lng_f <= 180):
-            raise ValueError
-    except ValueError:
-        errors.append("Move the map so the pin sits in the middle of your municipality.")
-        lat_f = lng_f = 0.0
-    try:
-        radius_f = float(radius)
-        if not (0.5 <= radius_f <= 60):
-            raise ValueError
-    except ValueError:
-        errors.append("The radius must be between 0.5 and 60 km.")
-        radius_f = 0.0
-    if errors:
-        return render(request, "setup_area.html", status_code=400, page="admin",
-                      steps=_steps(conn, "area"), values=values, errors=errors, has_area=False)
-    with transaction(request.app.state.settings.db_path) as tx:
-        set_setting(tx, "municipality_name", name)
-        set_setting(tx, "municipality_lat", f"{lat_f:.6f}")
-        set_setting(tx, "municipality_lng", f"{lng_f:.6f}")
-        set_setting(tx, "municipality_radius_km", f"{radius_f:.2f}")
-    return RedirectResponse("/admin/setup/departments", status_code=303)
-
-
-# ---------- 02 Departments ----------
+# ---------- 01 Departments ----------
 
 def _departments_page(request: Request, conn: sqlite3.Connection, errors: list[str],
                       values: dict[str, str], status_code: int = 200) -> Response:
@@ -178,7 +121,7 @@ def departments_delete(dept_id: str, request: Request, conn: DB, rouute_admin: T
     return RedirectResponse("/admin/setup/departments", status_code=303)
 
 
-# ---------- 03 Problem catalogue (read-only; from seed/categories.csv) ----------
+# ---------- 02 Problem catalogue (read-only; from seed/categories.csv) ----------
 
 @router.get("/catalogue")
 def catalogue(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
@@ -195,25 +138,22 @@ def catalogue(request: Request, conn: DB, rouute_admin: Token = None) -> Respons
                   domains=domains, total=len(rows))
 
 
-# ---------- 04 Review ----------
+# ---------- 03 Review ----------
 
 @router.get("/review")
 def review(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
     if (guard := _guard(conn, rouute_admin)) is not None:
         return guard
     departments = conn.execute("SELECT * FROM departments ORDER BY name").fetchall()
-    area = municipality_area(conn)
     blockers: list[str] = []
-    if area is None:
-        blockers.append("Set the municipality area (step 01).")
     if not departments:
         blockers.append("Add at least one department (step 02).")
     catalogue_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
     if catalogue_count == 0:
         blockers.append("The problem catalogue is empty. Restart the app so it loads the seed file.")
     return render(request, "setup_review.html", page="admin", steps=_steps(conn, "review"),
-                  departments=departments, blockers=blockers, area=area,
-                  municipality=municipality_name(conn, request.app.state.settings),
+                  departments=departments, blockers=blockers,
+                  municipality=request.app.state.settings.municipality_name,
                   catalogue_count=catalogue_count)
 
 
@@ -221,9 +161,8 @@ def review(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
 def finish(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
     if (guard := _guard(conn, rouute_admin)) is not None:
         return guard
-    area = municipality_area(conn)
     has_departments = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0] > 0
-    if area is None or not has_departments:
+    if not has_departments:
         return RedirectResponse("/admin/setup/review", status_code=303)
     with transaction(request.app.state.settings.db_path) as tx:
         set_setting(tx, "onboarding_done", "1")

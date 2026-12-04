@@ -2,9 +2,9 @@
 {% block title %}Setup{% endblock %}
 {% block content %}
 <section class="setup-head rise">
-  <p class="caption">Admin · setup · {{ done_count }} of 4 done</p>
+  <p class="caption">Admin · setup · {{ done_count }} of {{ steps|length }} done</p>
   <h1 class="h1" style="margin-top:12px">Set up <span class="signal">{{ municipality }}</span></h1>
-  <p class="lede" style="margin-top:18px">Four steps tell Rouute where your city is, who owns which problems, and where each report should go.</p>
+  <p class="lede" style="margin-top:18px">Describe the departments that handle problems, check the problem types citizens can report, and confirm how problems will travel.</p>
 </section>
 {% include "_stepper.html" %}
 <section class="setup-cards rise d1">

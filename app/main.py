@@ -25,11 +25,8 @@ from .deps import (
     issue_admin_token,
     is_admin,
     is_onboarded,
-    municipality_area,
-    municipality_name,
     render,
 )
-from .geo import inside_area
 from .images import InvalidImage, save_report_image
 from .onboarding import router as onboarding_router
 from .turnstile import verify_turnstile
@@ -106,10 +103,6 @@ async def submit_report(
             raise ValueError
     except ValueError:
         errors.append("We need the location of the problem. Please allow location and try again.")
-    else:
-        area = municipality_area(conn)
-        if area is not None and not inside_area(lat_f, lng_f, area):
-            errors.append(f"This location is outside {municipality_name(conn, cfg)}.")
 
     accuracy_f: float | None = None
     if accuracy:
@@ -183,7 +176,7 @@ def qr(cfg: Cfg) -> FileResponse:
 @app.get("/manifest.webmanifest", include_in_schema=False)
 def manifest(conn: DB, cfg: Cfg) -> Response:
     body = {
-        "name": f"Rouute · {municipality_name(conn, cfg)}",
+        "name": f"Rouute · {cfg.municipality_name}",
         "short_name": "Rouute",
         "start_url": "/report",
         "scope": "/",

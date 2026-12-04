@@ -42,21 +42,7 @@ DB = Annotated[sqlite3.Connection, Depends(get_db)]
 Cfg = Annotated[Settings, Depends(get_settings)]
 
 
-# ---------- Municipality state (stored by onboarding, falls back to env) ----------
-
-def municipality_name(conn: sqlite3.Connection, settings: Settings) -> str:
-    return get_setting(conn, "municipality_name") or settings.municipality_name
-
-
-def municipality_area(conn: sqlite3.Connection) -> tuple[float, float, float] | None:
-    """(lat, lng, radius_km) of the municipality, or None before onboarding sets it."""
-    lat = get_setting(conn, "municipality_lat")
-    lng = get_setting(conn, "municipality_lng")
-    radius = get_setting(conn, "municipality_radius_km")
-    if lat is None or lng is None or radius is None:
-        return None
-    return float(lat), float(lng), float(radius)
-
+# ---------- Onboarding state ----------
 
 def is_onboarded(conn: sqlite3.Connection) -> bool:
     return get_setting(conn, "onboarding_done") == "1"
@@ -67,7 +53,7 @@ def render(request: Request, name: str, status_code: int = 200, **ctx: object) -
     conn = connect(settings.db_path)
     try:
         base = {
-            "municipality": municipality_name(conn, settings),
+            "municipality": settings.municipality_name,
             "turnstile_site_key": settings.turnstile_site_key,
             "onboarded": is_onboarded(conn),
         }
