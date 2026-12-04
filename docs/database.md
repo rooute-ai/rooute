@@ -1,0 +1,192 @@
+# Database design
+
+Status: design agreed in a brainstorm on 2026-12-04. Nothing is implemented yet.
+
+Target: SQLite inside the Docker named volume (with a vector extension such as sqlite-vec for embeddings). Images are files in the volume; rows store only their path.
+
+## Diagram
+
+```mermaid
+erDiagram
+    CITIZEN ||--o{ REPORT : submits
+    REPORT ||--|| PROBLEM_GROUP : "starts its own"
+    PROBLEM_GROUP |o--o{ PROBLEM_GROUP : "merged into (older wins)"
+    PROBLEM_GROUP ||--o{ PROBLEM_EVENT : "workflow ledger"
+    CATEGORY ||--o{ REPORT : "triaged as"
+    CATEGORY ||--o{ PROBLEM_GROUP : "is a"
+    DEPARTMENT ||--o{ USER : employs
+    DEPARTMENT ||--o{ PROBLEM_EVENT : "assigned to"
+    USER ||--o{ PROBLEM_EVENT : "acted"
+    PROBLEM_GROUP ||--o{ COMMENT : "discussion"
+    USER ||--o{ COMMENT : writes
+    USER |o--o{ PROBLEM_GROUP : "updated plan"
+    AI_JOB |o--o{ PROBLEM_EVENT : "result"
+    REPORT ||--o{ AI_JOB : "summarize / triage"
+    PROBLEM_GROUP ||--o{ AI_JOB : "match / describe / route"
+
+    CITIZEN {
+        uuid id PK
+        timestamp created_at
+    }
+    REPORT {
+        uuid id PK
+        uuid citizen_id FK
+        uuid problem_group_id FK "the group it started (fixed)"
+        text image_path
+        float lat
+        float lng
+        float accuracy_m
+        text notes
+        text ai_summary
+        blob embedding
+        text embedding_model
+        int category_id FK "this report's triage"
+        float category_distance
+        int pain "1-10, what THIS person suffers"
+        timestamp created_at
+    }
+    PROBLEM_GROUP {
+        uuid id PK
+        uuid first_report_id FK "location anchor for the radius"
+        int category_id FK
+        text title "AI, kept up to date"
+        text summary "AI, rewritten on each merge"
+        blob embedding "of summary, searched by match"
+        text embedding_model
+        int effort "1-5"
+        int cost "1-5"
+        timestamp described_at
+        text status_description "staff: where it stands now"
+        text plan "staff: what will be done"
+        date plan_due_at "staff: when we expect it fixed"
+        uuid plan_updated_by FK "USER"
+        timestamp plan_updated_at
+        uuid merged_into_group_id FK "set once, never cleared"
+        float merge_distance
+        timestamp merged_at
+        timestamp created_at
+    }
+    PROBLEM_EVENT {
+        int seq PK
+        uuid problem_group_id FK
+        text action "created | assigned | accepted | rejected | escalated | closed | reopened"
+        text resolution "for closed: fixed | wont_fix | not_municipal | private_property | duplicate | not_found"
+        text image_path "for closed: optional proof photo"
+        text actor_type "system | ai | user | citizen"
+        uuid actor_user_id FK
+        uuid job_id FK
+        uuid department_id FK "for assigned"
+        text suggested_next_text "for rejected"
+        text public_note "why, in citizen words; closing note on closed"
+        text internal_note "why, for staff; internal close notes"
+        timestamp created_at
+    }
+    CATEGORY {
+        int id PK
+        text domain
+        text name
+        text description
+        int default_pain
+        int default_effort
+        int default_cost
+        int group_radius_m
+        blob embedding
+    }
+    DEPARTMENT {
+        uuid id PK
+        text name
+        text contact_email "shared team inbox"
+        text contact_phone "shared team line"
+        text description
+    }
+    COMMENT {
+        uuid id PK
+        uuid problem_group_id FK
+        uuid user_id FK "staff only, never a citizen"
+        text visibility "internal | public"
+        text body
+        text image_path "optional photo, e.g. new bin"
+        timestamp created_at
+    }
+    USER {
+        uuid id PK
+        uuid department_id FK
+        text name
+        text email
+    }
+    AI_JOB {
+        uuid id PK
+        uuid report_id FK
+        uuid problem_group_id FK
+        text kind
+        text status
+        text model
+        int priority
+        int attempts
+        timestamp run_after
+        timestamp locked_until
+        text input
+        text output
+        text error
+        timestamp created_at
+        timestamp finished_at
+    }
+```
+
+## The rule: every value lives in exactly one place
+
+Nothing is cached or stored twice.
+
+| Table | Holds | Changes? |
+|---|---|---|
+| `REPORT` | What one person saw: photo, location, notes, AI summary, **their category and pain**. | Written once by triage, then frozen. |
+| `PROBLEM_GROUP` | What the problem **is**: category, title, summary, embedding, effort, cost, staff status description and plan, merge target. | Overwritten as the AI or staff learn more. Only the latest version matters. |
+| `PROBLEM_EVENT` | What **happened** to it: assigned, accepted, rejected, escalated, closed, reopened. | Append-only ledger. The latest event (highest `seq`) is the current status. |
+| `COMMENT` | Staff discussion: internal work notes or public comments. Citizens cannot comment. | Append-only. |
+| `AI_JOB` | Queue of AI work (summarize, embed, triage, match, describe, route, map_suggestion, research). | Mutable work state. Results are written to the tables above. |
+
+## Lifecycle
+
+1. A citizen submits a report. This creates a `REPORT`, a new `PROBLEM_GROUP` for it, and a `created` event.
+2. **Summarize + embed.** The AI writes `ai_summary` in a fixed template (object, problem, severity cues, setting) from the photo and the notes, then embeds only that summary. A photo-only report and a detailed report therefore produce comparable vectors.
+3. **Triage.** Category = the nearest `CATEGORY.embedding`. Pain = the category's `default_pain`, adjusted by at most ±2. Both are stored on the report.
+4. **Match.** Compare against live groups in the same category, within the category's `group_radius_m` of the group's first report, by embedding distance. If one is very close, **the older group wins**: the new group's `merged_into_group_id` is set.
+5. **Describe.** The AI rewrites the surviving group's title, summary, embedding, effort and cost from all its reports.
+6. **Route.** Confident → `assigned`. Not confident → research job. Still not sure → `escalated` (the human router queue).
+7. The department accepts, or rejects with free-text "try next" (`suggested_next_text`). A `map_suggestion` job maps that text to a department and assigns again.
+8. **Close.** A `closed` event with a `resolution` (fixed, wont_fix, not_municipal, private_property, duplicate, not_found), a public closing note, internal close notes and an optional proof photo. A later `reopened` event makes the group live again.
+
+A new report can join a group that is already being handled. The citizen then immediately sees the report count, the department, the plan, `plan_due_at` and the latest public comments.
+
+## Derived values (computed, never stored)
+
+| Question | Answer |
+|---|---|
+| Which group is my report in? | Start at `REPORT.problem_group_id` and follow `merged_into_group_id` to the end. |
+| Is a group live? | `merged_into_group_id` is null and the latest event is not `closed`. |
+| Report count | Reports whose group chain ends at this group. |
+| Group pain | Sum of those reports' `pain` (= average × count). |
+| Status shown | Looking for an owner: created, assigned, rejected, escalated. With the department: accepted. Closed: closed. |
+| Citizen journey | Public event notes + public comments + plan and status description, in time order, across the group chain. |
+
+## Sorting
+
+No score is stored. The dashboard reads a read-only view, `problem_queue`, with one row per live group: department, status, category, report count, pain sum/avg/max, effort, cost, first and last report time, assigned time, reject count and location. Anna Marie owns the ranking function. Placeholder until then: `pain_sum / (effort + cost)`.
+
+## Seed data
+
+[`seed/categories.csv`](../seed/categories.csv): 100 demo categories in 10 domains, each with default pain (1–10), effort (1–5), cost (1–5) and a grouping radius in metres. The radius is how far apart two reports can be and still be the same problem (10 m for a manhole cover, 200 m for a polluted river).
+
+## Open questions
+
+- Should we keep old versions of the AI group summary and the staff plan, or is the latest enough?
+- Can staff change a group's category, effort or cost, and how is that recorded?
+- Can a human split a wrongly merged report back out of a group?
+- Reports only match within the same category. What if the AI puts two reports of the same thing in different categories?
+- Should a new report on a recently closed group reopen it?
+- Category choice: embedding distance only, or an LLM picks from the 5 nearest?
+- Should matching widen the radius by the report's `accuracy_m`?
+- Should citizens confirm "is it actually fixed?" after a problem is closed?
+- External contacts (contractors, utility companies) on a problem group?
+- Can staff from other departments comment on a problem they don't own?
+- Staff sign-in method (magic link or password).
