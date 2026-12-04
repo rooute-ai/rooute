@@ -548,6 +548,14 @@ table.queue .mono { font-family: var(--mono); }
 .place-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
 .place-coords { font-family: var(--mono); font-size: 20px; letter-spacing: .02em; }
 .place-line a { color: var(--ink); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 28px;
+  margin: 30px 0 0; padding: 22px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.facts > div { display: grid; gap: 8px; align-content: start; }
+.fact-big { display: block; font-family: var(--display); font-weight: 800; font-stretch: 75%;
+  font-size: clamp(34px, 5vw, 58px); line-height: 1; letter-spacing: -.01em; }
+.fact-big.fact-mono { font-family: var(--mono); font-weight: 500; font-stretch: 100%; font-size: clamp(26px, 3.6vw, 40px);
+  letter-spacing: .01em; }
+.facts a.caption { color: var(--ink); justify-self: start; }
 /* Live-updating tracker */
 .live-ind { margin-left: 10px; white-space: nowrap; }
 .live-ind .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #1a9c4b;
