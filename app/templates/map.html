@@ -49,162 +49,174 @@
 </div>
 <div class="hud" id="legend"></div>
 <div class="hud" id="empty"><h2>Waiting for the first report</h2><p>The map fills in as soon as the AI has read a report. Send one from your phone and watch it land.</p></div>
-<div class="hud" id="key">halo = merge distance, link = about to merge<br>M overlay &middot; F or double-click fullscreen</div>
+<div class="hud" id="key">link = about to merge &middot; hover a dot for its merge halo<br>M all halos &middot; F or double-click fullscreen</div>
 <div id="tip"></div>
-<script>
-const COLORS = ["#FF4D4D","#2aa7ff","#ffb454","#3ee0b0","#b794f6","#f6e05e","#ff8fd8","#7ee081","#5eead4","#fb923c","#93c5fd","#c4b5fd"];
+<script>const COLORS = ["#FF4D4D","#2aa7ff","#ffb454","#3ee0b0","#b794f6","#f6e05e","#ff8fd8","#7ee081","#5eead4","#fb923c","#93c5fd","#c4b5fd"];
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const tip = document.getElementById("tip");
-let pairs = [], overlay = true, W, H, DPR, pts = new Map(), domains = [], bbox = null, mouse = null, total = 0, shown = 0, first = true, projected = null;
+const DOT = 7, MIN_SEP = 22, HALO_MAX_PX = 60, GLIDE_MS = 800, FLY_MS = 1600, PAD = .12;
+let pairs = [], halosAll = false, W, H, pts = new Map(), domains = [], mouse = null, total = 0, shown = 0, first = true;
+let haloR = 0, cam = null, font = "";
 const ease = t => 1 - Math.pow(1 - t, 4);
-const easeOutBack = t => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const col = d => COLORS[Math.max(0, domains.indexOf(d)) % COLORS.length];
 const hex = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, "0");
 
 function resize() {
-  DPR = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
-  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const dpr = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  font = getComputedStyle(document.body).fontFamily; relayout(false);
 }
-addEventListener("resize", resize); resize();
+addEventListener("resize", resize);
 addEventListener("mousemove", e => mouse = { x: e.clientX, y: e.clientY });
 addEventListener("mouseleave", () => mouse = null);
 const toggleFs = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 addEventListener("dblclick", toggleFs);
-addEventListener("keydown", e => { if (e.key === "m" || e.key === "M") overlay = !overlay; if (e.key === "f" || e.key === "F") toggleFs(); });
+addEventListener("keydown", e => { if (e.key === "m" || e.key === "M") halosAll = !halosAll; if (e.key === "f" || e.key === "F") toggleFs(); });
 
-// Map data coords to screen: leave room for the title (left) and legend (right).
-function toScreen(x, y) {
-  const mx = W * 0.06, my = H * 0.1, w = W - 2 * mx, h = H - 2 * my;
-  const sx = (x - bbox.x0) / (bbox.x1 - bbox.x0 || 1), sy = (y - bbox.y0) / (bbox.y1 - bbox.y0 || 1);
-  return [mx + sx * w, my + (1 - sy) * h];
+// Camera: fit the reports' bounding box (or the anchors when there are none) with padding, uniform scale.
+function fitCamera() {
+  const rep = [...pts.values()].filter(p => p.kind === "report" && p.x != null);
+  const src = rep.length ? rep : [...pts.values()].filter(p => p.kind === "category");
+  if (!src.length) return null;
+  const xs = src.map(p => p.x), ys = src.map(p => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const bw = Math.max(x1 - x0, .25), bh = Math.max(y1 - y0, .25);
+  const mx = W * .06, my = H * .1, aw = W - 2 * mx, ah = H - 2 * my;
+  const k = Math.min(aw / (bw * (1 + 2 * PAD)), ah / (bh * (1 + 2 * PAD)));
+  return { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
 }
+const toScreen = (x, y) => [W / 2 + (x - cam.cx) * cam.k, H / 2 - (y - cam.cy) * cam.k];
 
-const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + .3, s: Math.random() * .02 + .005, p: Math.random() * 6 }));
+// Targets in screen px, then a simple minimum-separation relaxation among reports.
+function relayout(animate) {
+  cam = fitCamera(); if (!cam) return;
+  const now = performance.now(), all = [...pts.values()].filter(p => p.x != null);
+  for (const p of all) { const [tx, ty] = toScreen(p.x, p.y); p.tx = tx; p.ty = ty; }
+  const rep = all.filter(p => p.kind === "report");
+  for (let it = 0; it < 40; it++) {
+    let moved = false;
+    for (let i = 0; i < rep.length; i++) for (let j = i + 1; j < rep.length; j++) {
+      const a = rep[i], b = rep[j]; let dx = b.tx - a.tx, dy = b.ty - a.ty, d = Math.hypot(dx, dy);
+      if (d >= MIN_SEP) continue;
+      if (d < .01) { const g = (i * 7 + j) % 6.28; dx = Math.cos(g); dy = Math.sin(g); d = 1; }
+      const push = (MIN_SEP - d) / 2 + .01; dx /= d; dy /= d;
+      a.tx -= dx * push; a.ty -= dy * push; b.tx += dx * push; b.ty += dy * push; moved = true;
+    }
+    if (!moved) break;
+  }
+  for (const p of all) {
+    if (p.sx == null) { p.sx = p.fromX ?? W / 2; p.sy = p.fromY ?? H / 2; }
+    if (animate) { p.ax = p.sx; p.ay = p.sy; p.at = now; p.dur = p.fresh ? FLY_MS : GLIDE_MS; }
+    else { p.ax = p.sx = p.tx; p.ay = p.sy = p.ty; p.at = now - 1e6; }
+    p.arrive = !!p.fresh; p.fresh = false;
+  }
+}
 
 async function poll() {
   try {
     const r = await (await fetch("/api/embedding-map", { cache: "no-store" })).json();
-    pairs = r.pairs || []; ingest(r.points || [], r.projected);
+    pairs = r.pairs || []; haloR = r.halo_radius || 0; ingest(r.points || []);
   } catch (e) { /* keep showing last state */ }
   setTimeout(poll, 3000);
 }
 
-function ingest(list, isProjected) {
+function ingest(list) {
   if (!list.length) return;
-  const cats = list.filter(p => p.kind === "category");
-  if (!bbox || projected !== isProjected) {   // anchors moved from the ring layout to the real projection
-    const xs = cats.map(p => p.x), ys = cats.map(p => p.y), pad = .08;
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    bbox = { x0: x0 - (x1 - x0) * pad, x1: x1 + (x1 - x0) * pad, y0: y0 - (y1 - y0) * pad, y1: y1 + (y1 - y0) * pad };
-    domains = [...new Set(cats.map(p => p.domain))].sort();
-    projected = isProjected;
-  }
-  const now = performance.now();
+  domains = [...new Set(list.filter(p => p.kind === "category").map(p => p.domain))].sort();
+  let changed = first;
+  const sig = p => p.x == null ? "-" : p.x.toFixed(5) + "," + p.y.toFixed(5);
   for (const p of list) {
     let o = pts.get(p.id);
     if (!o) {
-      o = { ...p, born: now, ph: Math.random() * 6.28 };
-      o.fromX = W * .5 + (Math.random() - .5) * 200; o.fromY = H * .5 + (Math.random() - .5) * 200;
-      if (first) o.born = now - 5000 - Math.random() * 500;   // initial load: no fly-in storm for old points
-      pts.set(p.id, o);
+      o = { ...p }; pts.set(p.id, o); changed = true;
+      if (!first && p.kind === "report" && p.x != null) { o.fresh = true; o.fromX = W / 2; o.fromY = H / 2; }
     } else {
-      const wasPending = o.pending && p.x != null;
+      const wasPending = o.pending && p.x != null, moved = sig(o) !== sig(p);
       Object.assign(o, p);
-      if (wasPending) { o.born = now; o.fromX = o.cx ?? o.fromX; o.fromY = o.cy ?? o.fromY; }
+      if (wasPending) { o.fresh = true; o.sx = o.cx ?? W / 2; o.sy = o.cy ?? H / 2; }
+      if (wasPending || moved) changed = true;
     }
   }
-  first = false;
   const rep = list.filter(p => p.kind === "report");
   total = rep.filter(p => !p.pending).length;
   const counts = {}; rep.forEach(p => { if (p.domain) counts[p.domain] = (counts[p.domain] || 0) + 1; });
   document.getElementById("legend").innerHTML = domains.map(d =>
-    `<div><b style="background:${col(d)};box-shadow:0 0 10px ${col(d)}"></b>${esc(d)}<span>${counts[d] || 0}</span></div>`).join("");
+    `<div><b style="background:${col(d)}"></b>${esc(d)}<span>${counts[d] || 0}</span></div>`).join("");
   const pend = rep.filter(p => p.pending).length, rd = document.getElementById("reading");
   rd.classList.toggle("on", pend > 0); document.getElementById("rn").textContent = pend > 1 ? `(${pend} reports)` : "";
-  document.getElementById("empty").classList.toggle("on", rep.filter(p => !p.pending).length === 0);
+  document.getElementById("empty").classList.toggle("on", total === 0);
+  if (changed) { const f = first; first = false; relayout(!f); }
 }
 
 function frame(t) {
   const now = performance.now();
   ctx.clearRect(0, 0, W, H);
-  // drifting background glow + stars
-  const gx = W * (.5 + .12 * Math.sin(t / 9000)), gy = H * (.5 + .1 * Math.cos(t / 11000));
-  const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, Math.max(W, H) * .7);
-  g.addColorStop(0, "#3a141488"); g.addColorStop(1, "#0E0E0E00"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  for (const s of stars) {
-    const x = ((s.x + t * s.s / 1000 * .05) % 1) * W, y = s.y * H + Math.sin(t / 3000 + s.p) * 6;
-    ctx.fillStyle = `rgba(242,241,238,${.08 + .08 * Math.sin(t / 1500 + s.p)})`; ctx.beginPath(); ctx.arc(x, y, s.r, 0, 6.3); ctx.fill();
-  }
   shown += (total - shown) * .12; if (Math.abs(total - shown) < .01) shown = total;
   document.getElementById("count").firstChild.nodeValue = Math.round(shown);
+  if (!cam) { requestAnimationFrame(frame); return; }
 
-  if (!bbox) { requestAnimationFrame(frame); return; }
-  const all = [...pts.values()];
-  let hover = null, hd = 1e9, pendIdx = 0, hoverPair = null;
-  const unit = toScreen(1, 0)[0] - toScreen(0, 0)[0];
-  if (overlay) for (const p of all) if (p.kind === "report" && !p.pending && p.halo && p.sx != null) {
-    const c = col(p.domain), R = Math.abs(unit) * p.halo, g2 = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, R);
-    g2.addColorStop(0, hex(c, 0)); g2.addColorStop(.75, hex(c, .08)); g2.addColorStop(1, hex(c, .22));
-    ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(p.sx, p.sy, R, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = hex(c, .3); ctx.lineWidth = 1.5; ctx.stroke();
+  const all = [...pts.values()], withReport = new Set();
+  for (const p of all) if (p.kind === "report") withReport.add(p.category);
+  let hover = null, hd = 1e9, pendIdx = 0;
+  // glide from the previous spot to the target; dots otherwise sit still
+  for (const p of all) {
+    if (p.pending || p.x == null || p.tx == null) continue;
+    const k = Math.min(1, (now - p.at) / (p.dur || GLIDE_MS)), e = ease(k);
+    p.px = p.ax + (p.tx - p.ax) * e; p.py = p.ay + (p.ty - p.ay) * e; p.k = k;
   }
-  if (overlay) for (const q of pairs) {
+  // links between near-merge pairs: the default overlay
+  for (const q of pairs) {
     const a = pts.get(q.a), b = pts.get(q.b);
-    if (!a || !b || a.sx == null || b.sx == null || a.pending || b.pending || q.closeness <= .3) continue;
-    const full = q.closeness >= 1, cl = q.closeness, pul = full ? .6 + .4 * Math.sin(t / 250) : 1;
-    const c = full ? "#FF4D4D" : "#ffb454";
-    ctx.save(); ctx.shadowColor = c; ctx.shadowBlur = 12 + 20 * cl; ctx.strokeStyle = hex(c, Math.min(1, (.25 + .75 * cl) * pul));
-    ctx.lineWidth = 1 + 5 * cl; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); ctx.restore();
-    if (mouse) { const dx = b.sx - a.sx, dy = b.sy - a.sy, L2 = dx * dx + dy * dy || 1;
-      const u = Math.max(0, Math.min(1, ((mouse.x - a.sx) * dx + (mouse.y - a.sy) * dy) / L2));
-      if (Math.hypot(mouse.x - a.sx - u * dx, mouse.y - a.sy - u * dy) < 14) hoverPair = { q, mx: (a.sx + b.sx) / 2, my: (a.sy + b.sy) / 2, full }; }
+    if (!a || !b || a.px == null || b.px == null || q.closeness <= .3) continue;
+    const full = q.closeness >= 1, cl = q.closeness, c = full ? "#FF4D4D" : "#ffb454";
+    ctx.save(); ctx.strokeStyle = hex(c, .35 + .65 * cl); ctx.lineWidth = 1.5 + 3.5 * cl; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); ctx.restore();
   }
-  if (hoverPair) { const { q, mx, my, full } = hoverPair; ctx.font = "700 " + Math.max(15, W / 90) + "px " + getComputedStyle(document.body).fontFamily; ctx.textAlign = "center";
-    ctx.fillStyle = full ? "#FF4D4D" : "#ffb454"; ctx.shadowColor = "#000"; ctx.shadowBlur = 8;
-    ctx.fillText(Math.round(q.closeness * 100) + "%" + (full ? " would merge" : ""), mx, my - 10); ctx.shadowBlur = 0; }
+  const halo = p => {
+    const c = col(p.domain), R = Math.min(HALO_MAX_PX, haloR * cam.k); if (R < 3) return;
+    ctx.fillStyle = hex(c, .12); ctx.strokeStyle = hex(c, .5); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(p.px, p.py, R, 0, 6.3); ctx.fill(); ctx.stroke();
+  };
+  if (halosAll) for (const p of all) if (p.kind === "report" && p.px != null) halo(p);
+
   for (const p of all.sort((a, b) => (a.kind === "report") - (b.kind === "report"))) {
     const c = col(p.domain);
-    p.ph += .01;
-    let x, y, r;
-    if (p.pending) {   // orbit around the centre while the AI reads it
+    if (p.pending) {   // the only motion besides a new point's fly-in: the AI is reading this one
       const i = pendIdx++, ang = t / 1800 + i * 2.1, R = Math.min(W, H) * (.06 + .015 * i);
-      x = W / 2 + Math.cos(ang) * R * 1.6; y = H / 2 + Math.sin(ang) * R;
-      p.cx = x; p.cy = y;
+      const x = W / 2 + Math.cos(ang) * R * 1.6, y = H / 2 + Math.sin(ang) * R; p.cx = x; p.cy = y;
       ctx.strokeStyle = "rgba(255,77,77,.7)"; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
       ctx.beginPath(); ctx.arc(x, y, 12 + 3 * Math.sin(t / 250), 0, 6.3); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = "#FF4D4D"; ctx.beginPath(); ctx.arc(x, y, 4, 0, 6.3); ctx.fill();
       continue;
     }
-    const [tx, ty] = toScreen(p.x, p.y);
-    const k = Math.min(1, (now - p.born) / 1600), e = ease(k);
-    const dr = p.kind === "report" ? 5 : 3;
-    const ox = Math.sin(t / 2600 + p.ph * 3) * dr, oy = Math.cos(t / 3100 + p.ph * 2) * dr;
-    if (p.kind === "report" && k < 1) { x = p.fromX + (tx - p.fromX) * e; y = p.fromY + (ty - p.fromY) * e; } else { x = tx + ox; y = ty + oy; }
+    if (p.px == null || p.px < -20 || p.px > W + 20 || p.py < -20 || p.py > H + 20) continue;
+    const x = p.px, y = p.py;
     p.sx = x; p.sy = y;
     if (p.kind === "category") {
-      ctx.fillStyle = hex(c, .35 + .1 * Math.sin(t / 2000 + p.ph)); ctx.beginPath(); ctx.arc(x, y, 5, 0, 6.3); ctx.fill();
-      ctx.font = "600 " + Math.max(11, W / 150) + "px " + getComputedStyle(document.body).fontFamily; ctx.fillStyle = hex(c, .4); ctx.textAlign = "center";
-      ctx.fillText(p.label, x, y + 18);
+      const used = withReport.has(p.category);
+      ctx.fillStyle = hex(c, used ? .55 : .25); ctx.beginPath(); ctx.arc(x, y, used ? 4 : 2, 0, 6.3); ctx.fill();
+      if (used) { ctx.font = "600 " + Math.max(11, W / 150) + "px " + font; ctx.fillStyle = hex(c, .6); ctx.textAlign = "center"; ctx.fillText(p.label, x, y + 20); }
     } else {
-      const pulse = 1 + .18 * Math.sin(t / 500 + p.ph * 5);
-      r = 8 * pulse * (k < 1 ? easeOutBack(k) : 1);
-      const gr = ctx.createRadialGradient(x, y, 0, x, y, r * 4.5);
-      gr.addColorStop(0, hex(c, .75)); gr.addColorStop(.3, hex(c, .25)); gr.addColorStop(1, hex(c, 0));
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r * 4.5, 0, 6.3); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, r * .55, 0, 6.3); ctx.fill();
-      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r * .35, 0, 6.3); ctx.fill();
-      const age = now - p.born;   // arrival shockwave
-      if (age < 2400) {
-        const q = Math.max(0, (age - 1100) / 1300);
-        if (q > 0 && q < 1) { ctx.strokeStyle = hex(c, 1 - q); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 12 + q * 90, 0, 6.3); ctx.stroke(); }
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, DOT * 2.2);
+      gr.addColorStop(0, hex(c, .6)); gr.addColorStop(1, hex(c, 0));
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, DOT * 2.2, 0, 6.3); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, DOT * .5 + 1, 0, 6.3); ctx.fill();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, DOT * .5 - 1, 0, 6.3); ctx.fill();
+      if (p.arrive && p.k < 1) {   // one-time ring for a new point
+        ctx.strokeStyle = hex(c, 1 - p.k); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, DOT + p.k * 40, 0, 6.3); ctx.stroke();
       }
     }
-    if (mouse) { const d = Math.hypot(mouse.x - x, mouse.y - y); const lim = p.kind === "report" ? 22 : 14;
+    if (mouse) { const d = Math.hypot(mouse.x - x, mouse.y - y), lim = p.kind === "report" ? 16 : 10;
       if (d < lim && d < hd - (p.kind === "report" ? 100 : 0)) { hd = d; hover = p; } }
   }
   if (hover) {
-    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hover.sx, hover.sy, 16, 0, 6.3); ctx.stroke();
+    if (hover.kind === "report" && !halosAll) halo(hover);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hover.sx, hover.sy, DOT + 4, 0, 6.3); ctx.stroke();
+    if (hover.kind === "category" && !withReport.has(hover.category)) {
+      ctx.font = "600 " + Math.max(12, W / 140) + "px " + font; ctx.fillStyle = hex(col(hover.domain), .9); ctx.textAlign = "center";
+      ctx.fillText(hover.label, hover.sx, hover.sy + 22);
+    }
     const s = hover.summary || {};
     const row = (k, v) => v ? `<div><span class="k">${k}:</span> ${esc(v)}</div>` : "";
     tip.innerHTML = `<h4 style="color:${col(hover.domain)}">${esc(hover.category || "Unclassified")}</h4>` +
@@ -215,7 +227,7 @@ function frame(t) {
   } else tip.style.display = "none";
   requestAnimationFrame(frame);
 }
-poll(); requestAnimationFrame(frame);
+resize(); poll(); requestAnimationFrame(frame);
 </script>
 </body>
 </html>

@@ -28,16 +28,39 @@ EMB_MERGE_THRESHOLD = 0.25
 SUMMARY_KEYS = ("object", "problem", "severity", "setting")
 MIN_ANCHORS_FOR_PROJECTION = 3
 
+REPORTS_ONLY_FROM = 8      # from this many embedded reports on, fit the projection on reports alone
+CATEGORY_WEIGHT = 0.15     # before that, category vectors count this much next to a report
+HALO_MAX_SCALE = 3.0       # clamp, map units per unit cosine distance
+HALO_MIN_SCALE = 0.05
+HALO_FALLBACK_SCALE = 0.5
 _model_cache: dict = {}
 
 
-def _fit_cached(cats: list[dict]):
-    key = hashlib.sha256(b"".join(c["blob"] for c in cats)).hexdigest()
+def _fit_cached(vecs: list[list[float]], weights: list[float], blobs: list[bytes]):
+    """Re-fit only when the set of vectors changes (i.e. the report count changes)."""
+    key = hashlib.sha256(b"".join(blobs) + repr(weights).encode()).hexdigest()
     if _model_cache.get("key") != key:
-        vecs = [c["vec"] for c in cats]
-        model = embmap.fit(vecs)
-        _model_cache.update(key=key, model=model, keep=embmap.keep_factor(model, vecs))
-    return _model_cache["model"], _model_cache["keep"]
+        _model_cache.update(key=key, model=embmap.fit(vecs, weights=weights))
+    return _model_cache["model"]
+
+
+def clamp_halo_scale(scale: float | None) -> float:
+    if not scale or scale != scale:
+        return HALO_FALLBACK_SCALE
+    return max(HALO_MIN_SCALE, min(HALO_MAX_SCALE, scale))
+
+
+def measure_halo_scale(xy: dict[str, tuple[float, float]], vecs: dict[str, list[float]], cap: int = 60) -> float:
+    """Median over report pairs of (2D map distance / embedding distance), clamped."""
+    ids = list(xy)[-cap:]
+    ratios = []
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            ed = 1 - embmap.dot(vecs[a], vecs[b])
+            if ed > 1e-4:
+                ratios.append(math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / ed)
+    ratios.sort()
+    return clamp_halo_scale(ratios[len(ratios) // 2] if ratios else None)
 
 
 def parse_summary(text: str | None) -> dict[str, str]:
@@ -73,17 +96,27 @@ def _anchor_layout(cats: list[dict]) -> dict[int, tuple[float, float]]:
 def build_map(conn: sqlite3.Connection) -> dict:
     cats = [dict(r) for r in conn.execute(
         "SELECT id, domain, name, group_radius_m, embedding FROM categories ORDER BY id")]
+    report_rows = conn.execute(
+        "SELECT r.id, r.embedding, r.ai_summary, r.category_id, r.created_at, r.lat, r.lng, "
+        "EXISTS (SELECT 1 FROM ai_jobs j WHERE j.report_id = r.id AND j.status IN ('queued','running')) AS busy "
+        "FROM reports r ORDER BY r.created_at").fetchall()
     dims = {len(c["embedding"]) // 4 for c in cats if c["embedding"]}
     dim = max(dims) if dims else 0
     embedded = [c for c in cats if c["embedding"] and len(c["embedding"]) // 4 == dim]
     for c in embedded:
-        c["blob"], c["vec"] = c["embedding"], embmap.unblob(c["embedding"])
+        c["vec"] = embmap.unblob(c["embedding"])
     cat_by_id = {c["id"]: c for c in cats}
+    emb_reports = [r for r in report_rows if dim and r["embedding"] and len(r["embedding"]) // 4 == dim]
 
     model = None
-    keep = 0.1
     if len(embedded) >= MIN_ANCHORS_FOR_PROJECTION:
-        model, keep = _fit_cached(embedded)
+        rvecs = [embmap.unblob(r["embedding"]) for r in emb_reports]
+        vecs, weights, blobs = list(rvecs), [1.0] * len(rvecs), [r["embedding"] for r in emb_reports]
+        if len(rvecs) < REPORTS_ONLY_FROM:
+            vecs += [c["vec"] for c in embedded]
+            weights += [CATEGORY_WEIGHT] * len(embedded)
+            blobs += [c["embedding"] for c in embedded]
+        model = _fit_cached(vecs, weights, blobs)
     layout = _anchor_layout(cats)
 
     points = []
@@ -95,12 +128,9 @@ def build_map(conn: sqlite3.Connection) -> dict:
         points.append({"id": f"c{c['id']}", "kind": "category", "x": x, "y": y, "category": c["name"],
                        "domain": c["domain"], "label": c["name"], "created_at": None})
 
-    report_rows = conn.execute(
-        "SELECT r.id, r.embedding, r.ai_summary, r.category_id, r.created_at, r.lat, r.lng, "
-        "EXISTS (SELECT 1 FROM ai_jobs j WHERE j.report_id = r.id AND j.status IN ('queued','running')) AS busy "
-        "FROM reports r ORDER BY r.created_at").fetchall()
     geo: dict[str, tuple] = {}
-    vecs: dict[str, list[float]] = {}
+    vecs_by_id: dict[str, list[float]] = {}
+    xy: dict[str, tuple[float, float]] = {}
     for r in report_rows:
         rid = "r" + hashlib.sha256(r["id"].encode()).hexdigest()[:12]
         summ = parse_summary(r["ai_summary"])
@@ -113,18 +143,20 @@ def build_map(conn: sqlite3.Connection) -> dict:
         if model and blob and len(blob) // 4 == dim:
             v = embmap.norm(embmap.unblob(blob))
             p["x"], p["y"] = embmap.project(model, v)
-            p["halo"] = math.sqrt(2 * EMB_MERGE_THRESHOLD) * keep
-            vecs[rid] = v
+            vecs_by_id[rid] = v
+            xy[rid] = (p["x"], p["y"])
             geo[rid] = (r["category_id"], r["lat"], r["lng"])
         elif r["busy"]:
             p.update(x=None, y=None, pending=True)
         else:
             continue
         points.append(p)
-    pairs = _pairs(geo, vecs, cat_by_id)
+    pairs = _pairs(geo, vecs_by_id, cat_by_id)
 
-    return {"points": points, "pairs": pairs, "updated_at": datetime.now(timezone.utc).isoformat(),
-            "projected": model is not None}
+    # halo radius in map units for one merge threshold; the page converts to px and clamps
+    halo = EMB_MERGE_THRESHOLD * measure_halo_scale(xy, vecs_by_id)
+    return {"points": points, "pairs": pairs, "halo_radius": round(halo, 5),
+            "updated_at": datetime.now(timezone.utc).isoformat(), "projected": model is not None}
 
 
 def _pairs(geo: dict, vecs: dict, cat_by_id: dict) -> list[dict]:

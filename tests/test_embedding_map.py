@@ -82,21 +82,35 @@ def test_pending_report_shows_ai_is_reading(client):
     assert len(pending) == 1 and pending[0]["pending"] is True and pending[0]["x"] is None
 
 
-def test_projection_is_stable_when_adding_points(client, db, embedded_categories):
+def test_projection_stable_between_polls_and_refits_on_new_report(client, db, embedded_categories):
     rnd = random.Random(3)
-    first = post_report(client, 50.0, 14.0)
-    embed(db, first, rand_vec(rnd), 1)
-    before = client.get("/api/embedding-map").json()
-    for i in range(5):
+    embed(db, post_report(client, 50.0, 14.0), rand_vec(rnd), 1)
+    one = client.get("/api/embedding-map").json()
+    again = client.get("/api/embedding-map").json()
+    pos = lambda d: {p["id"]: (p["x"], p["y"]) for p in d["points"]}
+    assert pos(one) == pos(again) and one["projected"] is True      # same data, same picture
+    for i in range(8):                                               # crosses REPORTS_ONLY_FROM
         embed(db, post_report(client, 50.1 + i * .01, 14.0), rand_vec(rnd), 2)
-    after = client.get("/api/embedding-map").json()
-    assert after["projected"] is True
-    old = {p["id"]: (p["x"], p["y"]) for p in before["points"]}
-    new = {p["id"]: (p["x"], p["y"]) for p in after["points"]}
-    assert len(new) == len(old) + 5
-    for pid, xy in old.items():
-        assert new[pid] == xy
-    assert all(abs(c) <= 1.0001 for p in after["points"] if p["kind"] == "category" for c in (p["x"], p["y"]))
+    grown = client.get("/api/embedding-map").json()
+    assert len([p for p in grown["points"] if p["kind"] == "report"]) == 9
+    assert grown["points"] and all(isinstance(p["x"], float) for p in grown["points"])
+    assert pos(grown) == pos(client.get("/api/embedding-map").json())
+
+
+def test_halo_scale_clamped_and_measured():
+    assert embedding_map.clamp_halo_scale(None) == embedding_map.HALO_FALLBACK_SCALE
+    assert embedding_map.clamp_halo_scale(1e6) == embedding_map.HALO_MAX_SCALE
+    assert embedding_map.clamp_halo_scale(0.0001) == embedding_map.HALO_MIN_SCALE
+    assert embedding_map.measure_halo_scale({}, {}) == embedding_map.HALO_FALLBACK_SCALE
+    v = {"a": [1.0, 0.0], "b": [0.0, 1.0]}                           # cosine distance 1
+    assert embedding_map.measure_halo_scale({"a": (0, 0), "b": (0.5, 0)}, v) == 0.5
+
+
+def test_halo_radius_in_response(client, db, embedded_categories):
+    data = client.get("/api/embedding-map").json()
+    assert data["halo_radius"] == pytest.approx(
+        embedding_map.EMB_MERGE_THRESHOLD * embedding_map.HALO_FALLBACK_SCALE)
+    assert all("halo" not in p for p in data["points"])
 
 
 def test_privacy_no_forbidden_keys_or_values(client, db, embedded_categories):
