@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Setup · problem types{% endblock %}
+{% block content %}
+<section class="setup-head rise">
+  <p class="caption">Setup · 03</p>
+  <h1 class="h1" style="margin-top:12px">Problem <span class="signal">types</span></h1>
+  <p class="lede" style="margin-top:18px">{{ total }} kinds of problem citizens can report, in {{ domains|length }} domains. Each has a default pain score (how much it hurts people), effort and cost (1–5), and a grouping radius: how close two reports must be to count as the same problem.</p>
+</section>
+{% include "_stepper.html" %}
+
+{% for domain, items in domains.items() %}
+<section class="domain">
+  <header class="domain-head">
+    <h2 class="h2 small">{{ domain }}</h2>
+    <span class="caption">{{ items|length }} types</span>
+  </header>
+  <ul class="catalogue">
+    <li class="cat-head caption"><span>Problem</span><span>Pain</span><span>Effort</span><span>Cost</span><span>Radius</span></li>
+    {% for c in items %}
+    <li class="cat-row">
+      <span class="title small">{{ c['name'] }}</span>
+      <span class="pain"><span class="bar" style="width: {{ c['default_pain'] * 10 }}%"></span><span class="num">{{ c['default_pain'] }}</span></span>
+      <span class="num">{{ c['default_effort'] }}</span>
+      <span class="num">{{ c['default_cost'] }}</span>
+      <span class="num">{{ c['group_radius_m'] }} m</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+
+<div class="form-actions" style="margin-top:48px">
+  <a class="btn ghost" href="/admin/setup/departments" style="width:auto">← Departments</a>
+  <a class="btn" href="/admin/setup/review" style="width:auto">Review →</a>
+</div>
+{% endblock %}

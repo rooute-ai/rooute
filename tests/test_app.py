@@ -109,8 +109,9 @@ def test_admin_login_flow(client):
     assert bad.status_code == 401
     good = client.post("/admin/login", data={"password": "test-password-123"}, follow_redirects=False)
     assert good.status_code == 303
+    # Not onboarded yet, so the admin is sent to setup.
     page = client.get("/admin")
-    assert "Reports" in page.text
+    assert "Set up" in page.text
 
 
 def test_admin_reports_hidden_without_login(client):

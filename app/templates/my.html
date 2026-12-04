@@ -10,7 +10,7 @@
   {% for r in reports %}
   <li>
     <a href="/r/{{ r['id'] }}">
-      {% if r['image_file'] %}<img src="/media/{{ r['image_file'] }}" alt="">{% else %}<span class="thumb"></span>{% endif %}
+      {% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="">{% else %}<span class="thumb"></span>{% endif %}
       <span>
         <span class="title">{{ (r['notes'] or 'Problem')[:60] }}</span>
         <br><span class="caption">{{ r['created_at'][:10] }}</span>

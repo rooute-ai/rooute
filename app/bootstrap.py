@@ -1,4 +1,4 @@
-"""First-start setup: schema, admin password, signing secret, citizen QR code."""
+"""First-start setup: schema, seed categories, admin password, signing secret, citizen QR code."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import qrcode
 
 from .config import Settings
 from .db import get_setting, init_db, set_setting, transaction
+from .seed import load_categories
 
 log = logging.getLogger("rooute.bootstrap")
 
@@ -29,16 +30,13 @@ def verify_password(password: str, stored: str) -> bool:
         _, iterations, salt_hex, digest_hex = stored.split("$")
     except ValueError:
         return False
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode(), bytes.fromhex(salt_hex), int(iterations)
-    )
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), int(iterations))
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
 def write_qr(url: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    img = qrcode.make(url, box_size=12, border=3)
-    img.save(path)
+    qrcode.make(url, box_size=12, border=3).save(path)
 
 
 def bootstrap(settings: Settings) -> None:
@@ -48,6 +46,7 @@ def bootstrap(settings: Settings) -> None:
 
     generated_password: str | None = None
     with transaction(settings.db_path) as conn:
+        load_categories(conn, settings.seed_dir)
         if get_setting(conn, "secret_key") is None:
             set_setting(conn, "secret_key", secrets.token_hex(32))
         if get_setting(conn, "admin_password_hash") is None:

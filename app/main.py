@@ -1,42 +1,44 @@
-"""Rouute web app: citizen PWA, tracker pages, minimal admin login."""
+"""Rouute web app: citizen PWA, tracker pages, admin login and onboarding."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
+import json
 import re
-import secrets
 import sqlite3
-import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated
 
-from fastapi import Cookie, Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi import Cookie, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from .bootstrap import bootstrap, verify_password
 from .config import Settings, load_settings
-from .db import connect, get_setting
-from .glyph import glyph_svg
+from .db import get_setting
+from . import repo
+from .deps import (
+    ADMIN_COOKIE,
+    APP_DIR,
+    DB,
+    Cfg,
+    issue_admin_token,
+    is_admin,
+    is_onboarded,
+    municipality_area,
+    municipality_name,
+    render,
+)
+from .geo import inside_area
 from .images import InvalidImage, save_report_image
+from .onboarding import router as onboarding_router
 from .turnstile import verify_turnstile
 
-APP_DIR = Path(__file__).resolve().parent
 CITIZEN_COOKIE = "rouute_citizen"
-ADMIN_COOKIE = "rouute_admin"
 ADMIN_SESSION_SECONDS = 8 * 3600
 SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 MEDIA_RE = re.compile(r"^[a-f0-9]{32}\.jpg$")
-
-PUBLIC_STATUS = {
-    "looking_for_owner": "Looking for an owner",
-    "with_department": "With the responsible department",
-    "solved": "Solved",
-}
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 @asynccontextmanager
@@ -49,50 +51,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Rouute", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
-templates = Jinja2Templates(directory=APP_DIR / "templates")
-templates.env.globals["glyph"] = glyph_svg
+app.include_router(onboarding_router)
 
-
-def get_settings(request: Request) -> Settings:
-    return request.app.state.settings
-
-
-def get_db(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[sqlite3.Connection]:
-    conn = connect(settings.db_path)
-    try:
-        yield conn
-    finally:
-        conn.close()
-
-
-DB = Annotated[sqlite3.Connection, Depends(get_db)]
-Cfg = Annotated[Settings, Depends(get_settings)]
-
-
-def render(request: Request, name: str, status_code: int = 200, **ctx: object) -> HTMLResponse:
-    settings: Settings = request.app.state.settings
-    base = {
-        "municipality": settings.municipality_name,
-        "turnstile_site_key": settings.turnstile_site_key,
-    }
-    return templates.TemplateResponse(
-        request, name, {**base, **ctx}, status_code=status_code
-    )
-
-
-def ensure_citizen(response: Response, citizen: str | None) -> str:
-    if citizen and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", citizen):
-        return citizen
-    new_id = secrets.token_urlsafe(24)
-    response.set_cookie(
-        CITIZEN_COOKIE,
-        new_id,
-        max_age=5 * 365 * 24 * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=True,
-    )
-    return new_id
+Token = Annotated[str | None, Cookie(alias=ADMIN_COOKIE)]
+Citizen = Annotated[str | None, Cookie(alias=CITIZEN_COOKIE)]
 
 
 # ---------- Citizen side ----------
@@ -118,12 +80,13 @@ async def submit_report(
     accuracy: Annotated[str, Form()] = "",
     notes: Annotated[str, Form()] = "",
     cf_turnstile_response: Annotated[str, Form(alias="cf-turnstile-response")] = "",
-    rouute_citizen: Annotated[str | None, Cookie(alias=CITIZEN_COOKIE)] = None,
+    rouute_citizen: Citizen = None,
 ) -> Response:
     values = {"lat": lat, "lng": lng, "accuracy": accuracy, "notes": notes}
     errors: list[str] = []
 
-    if not verify_turnstile(cfg, cf_turnstile_response, request.client.host if request.client else None):
+    client_ip = request.client.host if request.client else None
+    if not verify_turnstile(cfg, cf_turnstile_response, client_ip):
         errors.append("The security check failed. Please try again.")
 
     raw = b""
@@ -136,13 +99,17 @@ async def submit_report(
         elif len(raw) > cfg.max_upload_bytes:
             errors.append("The photo is too large (15 MB max).")
 
+    lat_f = lng_f = float("nan")
     try:
         lat_f, lng_f = float(lat), float(lng)
         if not (-90 <= lat_f <= 90 and -180 <= lng_f <= 180):
             raise ValueError
     except ValueError:
-        lat_f = lng_f = float("nan")
         errors.append("We need the location of the problem. Please allow location and try again.")
+    else:
+        area = municipality_area(conn)
+        if area is not None and not inside_area(lat_f, lng_f, area):
+            errors.append(f"This location is outside {municipality_name(conn, cfg)}.")
 
     accuracy_f: float | None = None
     if accuracy:
@@ -154,8 +121,6 @@ async def submit_report(
         errors.append("Your location is too imprecise. Move somewhere open and try again.")
 
     notes = notes.strip()[:1000]
-    if len(notes) > 1000:
-        errors.append("Notes are too long.")
 
     image_name = ""
     if not errors:
@@ -168,54 +133,31 @@ async def submit_report(
         return render(request, "report.html", status_code=400, page="report",
                       errors=errors, values=values)
 
-    slug = secrets.token_urlsafe(6)
-    response = RedirectResponse(f"/r/{slug}", status_code=303)
-    citizen_id = ensure_citizen(response, rouute_citizen)
-    conn.execute(
-        "INSERT INTO reports (id, citizen_id, image_file, lat, lng, accuracy_m, notes) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (slug, citizen_id, image_name, lat_f, lng_f, accuracy_f, notes or None),
-    )
+    citizen_id = repo.ensure_citizen(conn, rouute_citizen if rouute_citizen and UUID_RE.fullmatch(rouute_citizen) else None)
+    report_id = repo.create_report(conn, citizen_id, image_name, lat_f, lng_f, accuracy_f, notes)
     conn.commit()
+    response = RedirectResponse(f"/r/{report_id}", status_code=303)
+    response.set_cookie(CITIZEN_COOKIE, citizen_id, max_age=5 * 365 * 24 * 3600,
+                        httponly=True, samesite="lax", secure=cfg.public_base_url.startswith("https://"))
     return response
 
 
-def _load_report(conn: sqlite3.Connection, slug: str) -> sqlite3.Row:
-    if not SLUG_RE.match(slug):
+@app.get("/r/{report_id}", response_class=HTMLResponse)
+def tracker(request: Request, report_id: str, conn: DB) -> Response:
+    if not UUID_RE.fullmatch(report_id):
         raise HTTPException(404)
-    row = conn.execute(
-        "SELECT r.*, p.status AS problem_status FROM reports r "
-        "LEFT JOIN problems p ON p.id = r.problem_id WHERE r.id = ?",
-        (slug,),
-    ).fetchone()
-    if row is None:
+    view = repo.tracker_view(conn, report_id)
+    if view is None:
         raise HTTPException(404)
-    return row
-
-
-def _public_status(row: sqlite3.Row) -> str:
-    status = row["problem_status"] or "looking_for_owner"
-    return PUBLIC_STATUS.get(status, PUBLIC_STATUS["looking_for_owner"])
-
-
-@app.get("/r/{slug}", response_class=HTMLResponse)
-def tracker(request: Request, slug: str, conn: DB) -> HTMLResponse:
-    row = _load_report(conn, slug)
-    return render(
-        request, "tracker.html", page="tracker", report=row,
-        status_label=_public_status(row), public_url=f"/r/{row['id']}",
-    )
+    return render(request, "tracker.html", page="tracker", view=view,
+                  public_url=f"/r/{report_id}")
 
 
 @app.get("/my", response_class=HTMLResponse)
-def my_reports(request: Request, conn: DB,
-               rouute_citizen: Annotated[str | None, Cookie(alias=CITIZEN_COOKIE)] = None) -> HTMLResponse:
+def my_reports(request: Request, conn: DB, rouute_citizen: Citizen = None) -> HTMLResponse:
     rows = []
-    if rouute_citizen:
-        rows = conn.execute(
-            "SELECT id, created_at, notes, image_file, problem_id FROM reports "
-            "WHERE citizen_id = ? ORDER BY created_at DESC", (rouute_citizen,)
-        ).fetchall()
+    if rouute_citizen and UUID_RE.fullmatch(rouute_citizen):
+        rows = repo.citizen_reports(conn, rouute_citizen)
     return render(request, "my.html", page="my", reports=rows)
 
 
@@ -239,10 +181,9 @@ def qr(cfg: Cfg) -> FileResponse:
 
 
 @app.get("/manifest.webmanifest", include_in_schema=False)
-def manifest(cfg: Cfg) -> Response:
-    import json
+def manifest(conn: DB, cfg: Cfg) -> Response:
     body = {
-        "name": f"Rouute · {cfg.municipality_name}",
+        "name": f"Rouute · {municipality_name(conn, cfg)}",
         "short_name": "Rouute",
         "start_url": "/report",
         "scope": "/",
@@ -260,59 +201,29 @@ def manifest(cfg: Cfg) -> Response:
 @app.get("/sw.js", include_in_schema=False)
 def service_worker() -> FileResponse:
     # Served from the root so its scope covers the whole app.
-    return FileResponse(APP_DIR / "static" / "js" / "sw.js",
-                        media_type="application/javascript",
+    return FileResponse(APP_DIR / "static" / "js" / "sw.js", media_type="application/javascript",
                         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
 
-# ---------- Admin (minimal: login + report list; full dashboard comes next) ----------
-
-def _sign(secret: str, payload: str) -> str:
-    return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-
-
-def _issue_admin_token(conn: sqlite3.Connection) -> str:
-    secret = get_setting(conn, "secret_key") or ""
-    expires = str(int(time.time()) + ADMIN_SESSION_SECONDS)
-    return f"{expires}.{_sign(secret, 'admin:' + expires)}"
-
-
-def is_admin(conn: sqlite3.Connection, token: str | None) -> bool:
-    if not token or "." not in token:
-        return False
-    expires, sig = token.split(".", 1)
-    secret = get_setting(conn, "secret_key") or ""
-    if not expires.isdigit() or int(expires) < time.time():
-        return False
-    return hmac.compare_digest(_sign(secret, "admin:" + expires), sig)
-
-
-def _cookie_secure(cfg: Settings) -> bool:
-    return cfg.public_base_url.startswith("https://")
-
+# ---------- Admin ----------
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_home(request: Request, conn: DB,
-               rouute_admin: Annotated[str | None, Cookie(alias=ADMIN_COOKIE)] = None) -> HTMLResponse:
+def admin_home(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
     if not is_admin(conn, rouute_admin):
         return render(request, "admin_login.html", page="admin", error=None)
-    reports = conn.execute(
-        "SELECT id, created_at, lat, lng, accuracy_m, notes, problem_id FROM reports "
-        "ORDER BY created_at DESC LIMIT 200"
-    ).fetchall()
-    return render(request, "admin_reports.html", page="admin", reports=reports)
+    if not is_onboarded(conn):
+        return RedirectResponse("/admin/setup", status_code=303)
+    return render(request, "admin_reports.html", page="admin", reports=repo.admin_reports(conn))
 
 
 @app.post("/admin/login", response_class=HTMLResponse)
-def admin_login(request: Request, cfg: Cfg, conn: DB,
-                password: Annotated[str, Form()] = "") -> Response:
+def admin_login(request: Request, cfg: Cfg, conn: DB, password: Annotated[str, Form()] = "") -> Response:
     stored = get_setting(conn, "admin_password_hash") or ""
     if not stored or not verify_password(password, stored):
-        return render(request, "admin_login.html", status_code=401, page="admin",
-                      error="Wrong password.")
+        return render(request, "admin_login.html", status_code=401, page="admin", error="Wrong password.")
     response = RedirectResponse("/admin", status_code=303)
-    response.set_cookie(ADMIN_COOKIE, _issue_admin_token(conn), max_age=ADMIN_SESSION_SECONDS,
-                        httponly=True, samesite="strict", secure=_cookie_secure(cfg))
+    response.set_cookie(ADMIN_COOKIE, issue_admin_token(conn), max_age=ADMIN_SESSION_SECONDS,
+                        httponly=True, samesite="strict", secure=cfg.public_base_url.startswith("https://"))
     return response
 
 

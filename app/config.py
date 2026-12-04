@@ -15,6 +15,7 @@ class Settings:
     turnstile_site_key: str
     turnstile_secret_key: str
     admin_password: str  # empty means: generate on first start
+    seed_dir: Path = Path(__file__).resolve().parents[1] / "seed"
     max_upload_bytes: int = 15 * 1024 * 1024
     max_location_accuracy_m: float = 150.0
 
@@ -36,4 +37,5 @@ def load_settings() -> Settings:
         turnstile_site_key=os.environ.get("TURNSTILE_SITE_KEY", ""),
         turnstile_secret_key=os.environ.get("TURNSTILE_SECRET_KEY", ""),
         admin_password=os.environ.get("ADMIN_PASSWORD", ""),
+        seed_dir=Path(os.environ.get("ROUUTE_SEED_DIR", str(Path(__file__).resolve().parents[1] / "seed"))),
     )

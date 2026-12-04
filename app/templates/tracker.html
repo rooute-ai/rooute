@@ -1,36 +1,61 @@
 {% extends "base.html" %}
-{% block title %}Report {{ report.id }}{% endblock %}
+{% block title %}Report{% endblock %}
 {% block content %}
+{% set r = view.report %}
 <section class="tracker-grid" style="padding-top:48px">
   <div class="rise">
-    <p class="caption">Reported {{ report.created_at[:16].replace('T', ' ') }} UTC</p>
-    <h1 class="status-word" style="margin-top:14px"><span class="dot"></span>{{ status_label }}</h1>
-    {% if report.problem_status == 'with_department' %}
-    <p class="lede" style="margin-top:22px">The responsible department has this problem and will solve it as soon as possible.</p>
+    <p class="caption">Reported {{ r['created_at'][:16].replace('T', ' ') }} UTC</p>
+    <h1 class="status-word" style="margin-top:14px"><span class="dot{% if view.status == 'closed' %} off{% endif %}"></span>{{ view.status_label }}</h1>
+    {% if view.status == 'with_department' %}
+    <p class="lede" style="margin-top:22px">The responsible department has this problem{% if view.plan_due_at %} and expects to fix it by {{ view.plan_due_at }}{% else %} and will solve it as soon as possible{% endif %}.</p>
+    {% elif view.status == 'closed' %}
+    <p class="lede" style="margin-top:22px">This problem has been closed.</p>
     {% else %}
     <p class="lede" style="margin-top:22px">We are finding the department that can solve this. Your report stays on file until it reaches them.</p>
+    {% endif %}
+    {% if view.report_count > 1 %}
+    <p class="caption" style="margin-top:18px">{{ view.report_count }} people reported this problem</p>
     {% endif %}
   </div>
 
   <div class="side rise d1">
-    {% if report.image_file %}
-    <img class="tracker-photo" src="/media/{{ report.image_file }}" alt="Photo of the reported problem" loading="lazy">
+    {% if r['image_path'] %}
+    <img class="tracker-photo" src="/media/{{ r['image_path'] }}" alt="Photo of the reported problem" loading="lazy">
     {% endif %}
-    <div style="margin-top:24px; max-width:200px">{{ glyph(report.id) }}</div>
+    <div style="margin-top:24px; max-width:200px">{{ glyph(r['id']) }}</div>
   </div>
 </section>
 
-<section class="wrap-inner" style="border-top:1px solid var(--rule); padding-top:28px; display:grid; gap:36px;">
+<section class="wrap-inner" style="padding-top:28px; display:grid; gap:36px;">
   <dl class="meta" style="margin:0">
-    <div><dt class="caption">Report</dt><dd>{{ report.id }}</dd></div>
-    <div><dt class="caption">Location</dt><dd>{{ '%.5f'|format(report.lat) }}, {{ '%.5f'|format(report.lng) }}</dd></div>
-    <div><dt class="caption">Your notes</dt><dd>{{ report.notes or '—' }}</dd></div>
-    <div><dt class="caption">Accuracy</dt><dd>{{ '±%d m'|format(report.accuracy_m) if report.accuracy_m is not none else '—' }}</dd></div>
+    <div><dt class="caption">Report</dt><dd>{{ r['id'][:8] }}</dd></div>
+    <div><dt class="caption">Location</dt><dd>{{ '%.5f'|format(r['lat']) }}, {{ '%.5f'|format(r['lng']) }}</dd></div>
+    <div><dt class="caption">Your notes</dt><dd>{{ r['notes'] or '—' }}</dd></div>
+    <div><dt class="caption">Type</dt><dd>{{ r['category_name'] or 'Being identified' }}</dd></div>
   </dl>
+
+  {% if view.status_description or view.plan %}
+  <div>
+    <h2 class="h2">Where it stands</h2>
+    {% if view.status_description %}<p class="lede" style="margin-top:12px">{{ view.status_description }}</p>{% endif %}
+    {% if view.plan %}<p style="margin-top:12px"><span class="caption">Plan</span><br>{{ view.plan }}</p>{% endif %}
+  </div>
+  {% endif %}
 
   <div>
     <h2 class="h2">Journey</h2>
-    <p class="caption" style="margin:10px 0 0">Routing steps appear here as the report moves between departments.</p>
+    {% if view.journey %}
+    <ol class="journey">
+      {% for item in view.journey %}
+      <li>
+        <span class="caption">{{ item.at[:16].replace('T', ' ') }} · {{ 'comment' if item.kind == 'comment' else 'update' }}</span>
+        <p>{{ item.text }}</p>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="caption" style="margin:10px 0 0">Updates appear here as the report moves between departments.</p>
+    {% endif %}
   </div>
 
   <div>
@@ -47,9 +72,7 @@
   document.getElementById("copy-btn").addEventListener("click", function () {
     var input = document.getElementById("share-url");
     input.select();
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(location.origin + input.value);
-    }
+    if (navigator.clipboard) { navigator.clipboard.writeText(location.origin + input.value); }
     this.textContent = "Copied";
   });
 </script>
