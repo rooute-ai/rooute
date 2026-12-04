@@ -6,8 +6,9 @@ import json
 import math
 import sqlite3
 
-from .common import SUMMARY_FIELDS, Env, enqueue, now
-from .phone import from_blob, to_blob
+from .categorize import CLOSE_DISTANCE, SHORTLIST_K, choose_category, decide
+from .common import SUMMARY_FIELDS, Env, enqueue, last_attempt, now
+from .phone import PhoneError, from_blob, to_blob
 
 
 def cosine(a, b) -> float:
@@ -30,18 +31,37 @@ def summary_text(summary: dict) -> str:
 
 
 def stage_embed(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> None:
-    rep = conn.execute("SELECT id, notes, ai_summary, problem_group_id FROM reports WHERE id = ?",
+    rep = conn.execute("SELECT id, notes, ai_summary, verdict, problem_group_id FROM reports WHERE id = ?",
                        (job["report_id"],)).fetchone()
     summary = json.loads(rep["ai_summary"]) if rep["ai_summary"] else None
     text = summary_text(summary) if summary else rep["notes"]
     embed_categories(conn, env)
     vec = env.phone.embed([text])[0]
-    cats = conn.execute("SELECT id, default_pain, embedding FROM categories WHERE embedding IS NOT NULL").fetchall()
-    if cats:
-        best, sim = max(((c, cosine(vec, from_blob(c["embedding"]))) for c in cats), key=lambda x: x[1])
-        category_id, distance, pain = best["id"], 1 - sim, best["default_pain"]
-    else:
-        category_id = distance = pain = None
+    cats = conn.execute("SELECT id, domain, name, description, default_pain, embedding FROM categories "
+                        "WHERE embedding IS NOT NULL").fetchall()
+    ranked = sorted(((1 - cosine(vec, from_blob(c["embedding"])), c) for c in cats), key=lambda x: x[0])
+    category_id = distance = pain = None
+    if ranked:
+        distance, best = ranked[0]
+        if distance > CLOSE_DISTANCE and rep["verdict"] != "spam":
+            shortlist = [c for _, c in ranked[:SHORTLIST_K]]  # embeddings pre-feed the decision model
+            try:
+                chosen, d = decide(env, text, shortlist), None
+                if chosen is None:  # unsure or none of these: the LLM reuses one of them or writes a new category
+                    chosen, d = choose_category(conn, env, text, shortlist, rep["verdict"])
+            except PhoneError as exc:
+                if not last_attempt(env, job):
+                    raise  # retry; on the last attempt fall back to the nearest embedding
+                print("category decision failed, using nearest:", exc, flush=True)
+                chosen = d = None
+            if chosen is not None:
+                best = chosen
+                distance = d if d is not None else next(x for x, c in ranked if c["id"] == chosen["id"])
+        category_id, pain = best["id"], best["default_pain"]
+    elif rep["verdict"] != "spam":
+        chosen, d = choose_category(conn, env, text, [], rep["verdict"])
+        if chosen is not None:
+            category_id, distance, pain = chosen["id"], d, chosen["default_pain"]
     model = env.phone.embed_model
     conn.execute("UPDATE reports SET embedding = ?, embedding_model = ?, category_id = ?, category_distance = ?, "
                  "pain = ? WHERE id = ?", (to_blob(vec), model, category_id, distance, pain, rep["id"]))
