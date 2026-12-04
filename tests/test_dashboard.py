@@ -184,3 +184,23 @@ def test_queue_ranks_by_pain_over_effort_plus_cost(staff):
     scores = [r["score"] for r in rows]
     assert scores == sorted(scores, reverse=True)
     assert all(r["effort"] >= 1 and r["cost"] >= 1 for r in rows)
+
+
+def test_unassigned_queue_shows_count_reason_and_staff_can_assign(staff):
+    submit(staff)
+    submit(staff, lat=50.2, lng=14.6)
+    conn = db_for(staff)
+    g = first_group(staff)
+    conn.execute("INSERT INTO problem_events (problem_group_id, action, actor_type, public_note, internal_note) "
+                 "VALUES (?, 'escalated', 'ai', 'We are working out which team should handle this.', ?)",
+                 (g, '{"source":"llm","reason":"no match in the shortlists"}'))
+    conn.commit()
+    conn.close()
+    page = staff.get("/admin?unsorted=1").text
+    assert "Unassigned" in page and "Unsorted" not in page
+    assert 'class="big">2</span>' in page  # both groups have no department yet
+    assert "llm: no match in the shortlists" in page
+    lighting = dept_id(staff, "Public lighting")
+    assert event(staff, g, action="assigned", department_id=lighting).status_code == 303
+    page = staff.get("/admin?unsorted=1").text
+    assert 'class="big">1</span>' in page and "no match in the shortlists" not in page

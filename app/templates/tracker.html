@@ -10,12 +10,21 @@
     <div id="lede" aria-live="polite">
     {% if view.status == 'with_department' %}
     <p class="lede" style="margin-top:22px">The responsible department has this problem{% if view.plan_due_at %} and expects to fix it by {{ view.plan_due_at }}{% else %} and will solve it as soon as possible{% endif %}.</p>
+    {% elif view.low_priority %}
+    <p class="lede" style="margin-top:22px">It is not being worked on right now.</p>
     {% elif view.status == 'closed' %}
     <p class="lede" style="margin-top:22px">This problem has been closed.</p>
+    {% elif view.status_label == 'Appeal under review' %}
+    <p class="lede" style="margin-top:22px">Your appeal was received. A person will review this report.</p>
     {% else %}
     <p class="lede" style="margin-top:22px">We are finding the department that can solve this. Your report stays on file until it reaches them.</p>
     {% endif %}
     </div>
+    <form id="appeal" method="post" action="/r/{{ r['id'] }}/appeal" style="margin-top:22px;max-width:420px"{% if not view.appealable %} hidden{% endif %}>
+      <label class="caption" for="appeal-reason">Why should a person look at this? (optional)</label>
+      <textarea id="appeal-reason" name="reason" maxlength="500" rows="3" style="width:100%;margin:8px 0"></textarea>
+      <button class="btn" type="submit" style="width:auto">Appeal</button>
+    </form>
     <p class="caption" id="count" aria-live="polite" style="margin-top:18px"{% if view.report_count <= 1 %} hidden{% endif %}>{{ view.report_count }} people reported this problem</p>
     <p class="caption" id="ai-progress" aria-live="polite" style="margin-top:12px"{% if not view.pending %} hidden{% endif %} data-stage="{{ view.stage }}">{% if view.pending %}AI is reading your report: {{ {'describing': 'looking at the photo', 'checking': 'checking it', 'routing': 'finding the department', 'summarising': 'writing a summary', 'embedding': 'filing it with similar problems'}[view.stage] }}…{% endif %}</p>
   </div>

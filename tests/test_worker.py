@@ -140,6 +140,9 @@ def test_gate_combine_without_photo(text, verdict, reason):
 
 @pytest.mark.parametrize("vision, text, cheap, verdict, reason", [
     (vis(), 0.9, ([], []), "ok", None),
+    (vis("other", 0.9, 0.695), 0.755, ([], []), "ok", None),                             # good notes vouch for unsure photo
+    (vis("other", 0.9, 0.695), None, ([], []), "suspect", "vision_uncertain"),
+    (vis("other", 0.9, 0.4), 0.9, ([], []), "suspect", "vision_uncertain"),
     (vis(), None, ([], []), "ok", None),                                                 # photo-only report passes
     (vis(rp=0.1), 0.9, ([], []), "spam", "not_real_problem"),
     (vis("person_selfie", 0.9, 0.9), None, ([], []), "spam", "selfie_or_meme"),
@@ -248,7 +251,7 @@ def test_gate_spam_is_hidden_not_deleted(conn, env_factory):
     gid = conn.execute("SELECT problem_group_id FROM reports WHERE id = ?", (rid,)).fetchone()[0]
     assert actions(conn, gid) == ["created", "closed"]
     assert conn.execute("SELECT resolution FROM problem_events WHERE action = 'closed'").fetchone()[0] == "not_found"
-    assert "spam" in conn.execute("SELECT public_note FROM problem_events WHERE action = 'closed'").fetchone()[0].lower()
+    assert "low priority" in conn.execute("SELECT public_note FROM problem_events WHERE action = 'closed'").fetchone()[0]
     assert conn.execute("SELECT COUNT(*) FROM reports WHERE id = ?", (rid,)).fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 0  # gone from the queue
 
@@ -433,7 +436,10 @@ def test_route_not_confident_escalates(conn, env_factory):
     add_dept(conn, "Roads")
     add_dept(conn, "Waste")
     rid = new_report(conn)
-    gid = run_route(conn, env_factory, rid, FakePhone(systemone=routing_answer({"Roads": 0.5, "Waste": 0.4, "other": 0.1})))
+    no_match = lambda body: json.dumps({"department_id": None, "confidence": 0.0, "matches_a_department": False,
+                                        "reason": "none"})
+    gid = run_route(conn, env_factory, rid, FakePhone(systemone=routing_answer({"Roads": 0.5, "Waste": 0.4, "other": 0.1}),
+                                                       chat=no_match))
     assert actions(conn, gid) == ["created", "escalated"]
 
 
@@ -442,7 +448,7 @@ def test_route_phone_down_retries_then_escalates(conn, env_factory):
     rid = new_report(conn)
     with pytest.raises(PhoneError):
         run_route(conn, env_factory, rid, FakePhone(systemone=down), attempts=2)
-    gid = run_route(conn, env_factory, rid, FakePhone(systemone=down), attempts=5)
+    gid = run_route(conn, env_factory, rid, FakePhone(systemone=down, chat=down), attempts=5)
     assert actions(conn, gid) == ["created", "escalated"]
 
 
@@ -631,3 +637,201 @@ def test_phone_errors_never_leak_key_or_url():
         phone_with(lambda r: httpx.Response(200, json={"nope": 1})).chat_json({})
     with pytest.raises(PhoneError):
         phone_with(lambda r: httpx.Response(200, json={"data": []})).embed(["a"])
+
+
+# ---- routing: LLM fallback and Unassigned ---------------------------------------------------------------------------
+
+def llm_reply(dept, conf, match=True, reason="fits"):
+    return lambda body: json.dumps({"department_id": dept, "confidence": conf, "matches_a_department": match,
+                                    "reason": reason})
+
+
+UNSURE = {"Roads": 0.5, "Waste": 0.4, "other": 0.1}
+
+
+def unsure_phone(chat, embed=None):
+    return FakePhone(systemone=routing_answer(UNSURE), chat=chat, embed=embed)
+
+
+def chat_calls(phone):
+    return [c[1] for c in phone.calls if c[0] == "chat"]
+
+
+def note_of(conn, action):
+    return json.loads(conn.execute("SELECT internal_note FROM problem_events WHERE action = ?", (action,)).fetchone()[0])
+
+
+def two_depts(conn):
+    roads = add_dept(conn, "Roads", "Potholes. Handles: potholes; pavement.")
+    return roads, add_dept(conn, "Waste", "Bins and litter. Handles: bins; litter.")
+
+
+def test_route_d1_confident_never_calls_llm(conn, env_factory):
+    two_depts(conn)
+    rid = new_report(conn)
+    phone = FakePhone(systemone=routing_answer({"Roads": 0.95, "Waste": 0.03, "other": 0.02}), chat=down)
+    run_route(conn, env_factory, rid, phone)
+    assert [c[0] for c in phone.calls] == ["systemone"] and note_of(conn, "assigned")["source"] == "d1"
+
+
+def test_route_d1_unsure_llm_confident_assigns(conn, env_factory):
+    roads, _ = two_depts(conn)
+    rid = new_report(conn)
+    conn.execute("UPDATE reports SET ai_summary = ?, ai_vision = ? WHERE id = ?",
+                 (GOOD, json.dumps({"kind": "road_damage", "real_problem": 0.9, "severity": "high"}), rid))
+    phone = unsure_phone(llm_reply(roads, 0.9))
+    gid = run_route(conn, env_factory, rid, phone)
+    ev = conn.execute("SELECT * FROM problem_events WHERE action = 'assigned'").fetchone()
+    assert ev["department_id"] == roads and actions(conn, gid) == ["created", "assigned"]
+    n = note_of(conn, "assigned")
+    assert n["source"] == "llm" and n["confidence"] == 0.9 and n["reason"] == "fits"
+    body = chat_calls(phone)[0]
+    assert body["response_format"]["type"] == "json_schema" and body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "severity high" in body["messages"][1]["content"] and "object: pothole" in body["messages"][1]["content"]
+
+
+def test_route_llm_no_match_goes_unassigned(conn, env_factory):
+    two_depts(conn)
+    rid = new_report(conn)
+    gid = run_route(conn, env_factory, rid, unsure_phone(llm_reply(None, 0.9, False, "not municipal")))
+    assert actions(conn, gid) == ["created", "escalated"]
+    ev = conn.execute("SELECT * FROM problem_events WHERE action = 'escalated'").fetchone()
+    assert ev["department_id"] is None and "spam" not in ev["public_note"].lower()
+    assert note_of(conn, "escalated")["outcome"] == "no_match"
+    assert conn.execute("SELECT department_id FROM problem_queue").fetchone()[0] is None
+
+
+def test_route_llm_invalid_id_is_rejected(conn, env_factory):
+    two_depts(conn)
+    rid = new_report(conn)
+    phone = unsure_phone(llm_reply("not-in-the-lists", 0.99))
+    gid = run_route(conn, env_factory, rid, phone)
+    assert actions(conn, gid) == ["created", "escalated"]
+    assert note_of(conn, "escalated")["reason"] == "invalid_output"
+    assert len(chat_calls(phone)) == 2  # one retry for invalid output
+
+
+def test_route_llm_low_confidence_goes_unassigned(conn, env_factory):
+    roads, _ = two_depts(conn)
+    rid = new_report(conn)
+    gid = run_route(conn, env_factory, rid, unsure_phone(llm_reply(roads, 0.69)))
+    assert actions(conn, gid) == ["created", "escalated"]
+    assert note_of(conn, "escalated")["outcome"] == "low_confidence"
+
+
+def test_route_phone_down_last_attempt_unassigned(conn, env_factory):
+    two_depts(conn)
+    rid = new_report(conn)
+    with pytest.raises(PhoneError):  # d1 up, LLM down, not the last attempt: retry
+        run_route(conn, env_factory, rid, unsure_phone(down), attempts=2)
+    gid = run_route(conn, env_factory, rid, unsure_phone(down), attempts=5)
+    assert actions(conn, gid) == ["created", "escalated"]
+    assert note_of(conn, "escalated")["reason"] == "phone_unavailable"
+
+
+def test_route_d1_down_last_attempt_still_tries_llm(conn, env_factory):
+    roads, _ = two_depts(conn)
+    rid = new_report(conn)
+    gid = run_route(conn, env_factory, rid, FakePhone(systemone=down, chat=llm_reply(roads, 0.8)), attempts=5)
+    assert actions(conn, gid) == ["created", "assigned"]
+    n = note_of(conn, "assigned")
+    assert n["d1"] == "failed" and n["list_a"] == [] and n["list_b"]
+
+
+def test_private_property_skips_llm(conn, env_factory):
+    two_depts(conn)
+    rid = new_report(conn)
+    phone = FakePhone(systemone=routing_answer(UNSURE, private=0.9), chat=down)
+    gid = run_route(conn, env_factory, rid, phone)
+    assert actions(conn, gid) == ["created", "escalated"] and not chat_calls(phone)
+
+
+def vec_embed(texts):
+    # roads-ish text -> [1,0], waste-ish -> [0,1], everything else [1,1]
+    return [[1.0, 0.0] if "otholes" in t or "pothole" in t else [0.0, 1.0] if "Bins" in t else [1.0, 1.0] for t in texts]
+
+
+def test_llm_gets_two_labelled_lists_and_union_is_validated(conn, env_factory):
+    ids = [add_dept(conn, f"Dept{i}", f"Handles: thing{i}.") for i in range(10)]
+    roads = add_dept(conn, "Roads", "Potholes. Handles: potholes.")
+    rid = new_report(conn)
+    conn.execute("UPDATE reports SET ai_summary = ? WHERE id = ?", (GOOD, rid))
+    probs = {f"Dept{i}": 0.05 + i * 0.01 for i in range(10)} | {"Roads": 0.01, "other": 0.5}
+    phone = FakePhone(systemone=routing_answer(probs), chat=llm_reply(roads, 0.9), embed=vec_embed)
+    run_route(conn, env_factory, rid, phone)
+    body = chat_calls(phone)[0]
+    text = body["messages"][1]["content"]
+    a, b = text.split("List A (decision model):")[1].split("List B (embedding similarity):")
+    assert a.count("- id=") == 6 and b.count("- id=") == 6 and f"id={roads}" in b and f"id={roads}" not in a
+    allowed = body["response_format"]["json_schema"]["schema"]["properties"]["department_id"]["enum"]
+    assert roads in allowed and None in allowed and len(allowed) == len(set(allowed))
+    assert set(allowed) - {None} <= {*ids, roads}
+    assert note_of(conn, "assigned")["list_b"][0] == roads  # nearest by cosine
+
+
+def test_overlap_is_deduped_and_marked(conn, env_factory):
+    roads, waste = two_depts(conn)
+    rid = new_report(conn)
+    conn.execute("UPDATE reports SET ai_summary = ? WHERE id = ?", (GOOD, rid))
+    phone = FakePhone(systemone=routing_answer(UNSURE), chat=llm_reply(roads, 0.9), embed=vec_embed)
+    run_route(conn, env_factory, rid, phone)
+    body = chat_calls(phone)[0]
+    enum = body["response_format"]["json_schema"]["schema"]["properties"]["department_id"]["enum"]
+    assert sorted(x for x in enum if x) == sorted([roads, waste]) and len(enum) == 3
+    assert body["messages"][1]["content"].count("(also in list") == 4  # both departments are in A and in B
+
+
+def test_union_validation_rejects_id_outside_lists():
+    from app.worker.route_llm import parse_pick
+    ok = json.dumps({"department_id": "a", "confidence": 0.8, "matches_a_department": True, "reason": "x"})
+    assert parse_pick(ok, {"a", "b"})["department_id"] == "a"
+    for bad in (ok.replace('"a"', '"zzz"'), ok.replace("0.8", "1.5"), ok.replace("true", '"yes"'), "{}", "prose"):
+        with pytest.raises(ValueError):
+            parse_pick(bad, {"a", "b"})
+
+
+def test_department_embeddings_are_cached_and_refreshed(conn, env_factory):
+    from app.worker.route_llm import ensure_department_embeddings
+    roads, waste = two_depts(conn)
+    phone = FakePhone(embed=vec_embed)
+    env = env_factory(phone)
+    embeds = lambda: [c for c in phone.calls if c[0] == "embed"]
+    ensure_department_embeddings(conn, env)
+    assert conn.execute("SELECT COUNT(*) FROM departments WHERE embedding IS NOT NULL").fetchone()[0] == 2
+    assert len(embeds()) == 1
+    ensure_department_embeddings(conn, env)
+    assert len(embeds()) == 1  # cached
+    conn.execute("UPDATE departments SET description = 'Bins only. Handles: bins.' WHERE id = ?", (waste,))
+    ensure_department_embeddings(conn, env)
+    assert len(embeds()) == 2 and len(embeds()[1][1]) == 1  # only the changed department
+
+
+def test_fifty_department_prompt_fits_the_phone_context():
+    import sqlite3
+    from app.db import SCHEMA
+    from app.model_city import load_model_city
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    c.executescript(SCHEMA)
+    load_model_city(c, SEED / "model-city")
+    criteria, ids = route.department_options(c)
+    assert len(criteria) == 50
+    request = json.dumps({"state": "object: pothole; problem: deep hole; severity: dangerous; setting: Main Street",
+                          "criteria": {**criteria, "other": route.OTHER}})
+    print("50-dept d1 request: chars", len(request), "est tokens", route.est_tokens(request))
+    assert route.est_tokens(request) < 3300  # ctx 4096; chars/3 is pessimistic
+
+
+@pytest.mark.parametrize("rp, kind, notes", [(0.9, "person_selfie", "lol"), (0.05, "meme_or_screenshot", "buy now")])
+def test_gate_stub_passes_everything_without_phone(conn, env_factory, rp, kind, notes):
+    rid = new_report(conn, notes=notes)
+    set_vision(conn, rid, vis(kind, 0.95, rp))
+    phone = FakePhone(systemone=down)
+    conn.execute("INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, attempts) "
+                 "SELECT ?, id, problem_group_id, 'triage', 1 FROM reports WHERE id = ?", (repo.new_id(), rid))
+    v = gate.stage_gate(conn, job_of(conn, "triage", rid), env_factory(phone, spam_gate=False))
+    assert v == {"verdict": "ok", "reasons": ["gate_stubbed"], "scores": {}}
+    assert phone.calls == [] and job_of(conn, "summarize", rid) is not None
+    assert conn.execute("SELECT verdict FROM reports WHERE id = ?", (rid,)).fetchone()[0] == "ok"
+    gid = conn.execute("SELECT problem_group_id FROM reports WHERE id = ?", (rid,)).fetchone()[0]
+    assert "closed" not in actions(conn, gid)

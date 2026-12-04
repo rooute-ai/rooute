@@ -21,6 +21,62 @@ STATUS_LABELS = {
     "closed": "Closed",
 }
 
+# Citizens never read the internal verdict word. Gate-closed reports are "low priority", with a way to appeal.
+LOW_PRIORITY_NOTE = ("This report was triaged as a low priority issue. It is not being worked on right now. "
+                     "If you think this is a mistake, you can appeal.")
+LOW_PRIORITY_FINAL_NOTE = ("This report was triaged as a low priority issue after a person looked at your appeal. "
+                           "It is not being worked on right now.")
+APPEAL_NOTE = "Appeal received: a person will review this."
+LOW_PRIORITY_LABEL = "Triaged as low priority"
+APPEAL_LABEL = "Appeal under review"
+
+
+def citizen_text(note: str) -> str:
+    """Old rows carry the earlier public wording; the ledger is append-only, so map it when rendering."""
+    return LOW_PRIORITY_NOTE if note.lower().startswith("closed as spam") else note
+
+
+def _event_source(conn: sqlite3.Connection, group_id: str) -> tuple[str | None, str | None]:
+    """(latest action, source in its internal note) for the group."""
+    row = conn.execute(
+        "SELECT action, internal_note FROM problem_events WHERE problem_group_id = ? AND action <> 'merged' "
+        "ORDER BY seq DESC LIMIT 1", (group_id,)).fetchone()
+    if row is None:
+        return None, None
+    try:
+        data = json.loads(row["internal_note"]) if row["internal_note"] else None
+    except ValueError:
+        data = None
+    return row["action"], (data.get("source") if isinstance(data, dict) else None)
+
+
+def is_appealable(conn: sqlite3.Connection, group_id: str) -> bool:
+    """True while the group sits closed by the gate and no appeal was made."""
+    action, source = _event_source(conn, group_id)
+    return action == "closed" and source == "gate"
+
+
+def appeal(conn: sqlite3.Connection, report_id: str, reason: str) -> str | None:
+    """Citizen appeal of a gate-closed report. Returns an error text, or None when recorded.
+
+    Reopens the group (back in problem_queue), marks the report 'suspect' for human review, queues no AI job.
+    """
+    rep = conn.execute("SELECT id, problem_group_id FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if rep is None:
+        return "not_found"
+    gid = chain_end(conn, rep["problem_group_id"])
+    if not is_appealable(conn, gid) or validate_event(conn, gid, "reopened", None, "", None):
+        return "This report cannot be appealed."
+    conn.execute(
+        "INSERT INTO problem_events (problem_group_id, action, actor_type, public_note, internal_note) "
+        "VALUES (?, 'reopened', 'citizen', ?, ?)",
+        (gid, APPEAL_NOTE, json.dumps({"source": "appeal", "reason": reason, "report_id": report_id},
+                                      separators=(",", ":"))))
+    if has_verdict(conn):
+        conn.execute("UPDATE reports SET verdict = 'suspect' WHERE id = ?", (report_id,))
+    return None
+
+
 # Latest event action -> public status.
 ACTION_STATUS = {
     "created": "looking_for_owner",
@@ -116,6 +172,8 @@ class TrackerView:
     ai_read: dict | None = None
     pending: bool = False
     stage: str = "done"
+    low_priority: bool = False
+    appealable: bool = False
 
 
 # ai_jobs.kind -> the stage word the citizen page shows.
@@ -157,6 +215,8 @@ def tracker_json(view: "TrackerView") -> dict:
         "ai_read": view.ai_read,
         "pending": view.pending,
         "stage": view.stage,
+        "low_priority": view.low_priority,
+        "appealable": view.appealable,
         "journey": [{"at": i["at"], "kind": i["kind"], "text": i["text"]} for i in view.journey],
     }
     body["version"] = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
@@ -172,7 +232,12 @@ def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None
         return None
     end = chain_end(conn, report["problem_group_id"])
     group = conn.execute("SELECT * FROM problem_groups WHERE id = ?", (end,)).fetchone()
-    status = public_status(latest_action(conn, end))
+    action, source = _event_source(conn, end)
+    status = public_status(action)
+    appealable = action == "closed" and source == "gate"
+    appealed = action == "reopened" and source == "appeal"
+    low_priority = appealable or (action == "closed" and source == "staff_review")
+    label = (LOW_PRIORITY_LABEL if low_priority else APPEAL_LABEL if appealed else STATUS_LABELS[status])
 
     # Every group that merged (directly or through others) into this one.
     chain_ids = [r["id"] for r in conn.execute(
@@ -196,7 +261,7 @@ def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None
         f"AND visibility = 'public' ORDER BY created_at",
         chain_ids,
     ).fetchall()
-    journey = [{"at": e["created_at"], "kind": "event", "text": e["public_note"]} for e in events]
+    journey = [{"at": e["created_at"], "kind": "event", "text": citizen_text(e["public_note"])} for e in events]
     journey += [{"at": c["created_at"], "kind": "comment", "text": c["body"]} for c in comments]
     journey.sort(key=lambda item: item["at"])
 
@@ -207,7 +272,9 @@ def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None
         ai_read=public_ai_read(report["ai_summary"]),
         report=report,
         status=status,
-        status_label=STATUS_LABELS[status],
+        status_label=label,
+        low_priority=low_priority,
+        appealable=appealable,
         status_description=group["status_description"],
         plan=group["plan"],
         plan_due_at=group["plan_due_at"],
@@ -251,6 +318,20 @@ def current_assignment(conn: sqlite3.Connection, group_id: str) -> str | None:
     return row["department_id"] if row else None
 
 
+def unassigned_reason(conn: sqlite3.Connection, group_id: str) -> str | None:
+    """Why the router left the problem unassigned: the reason in the latest 'escalated' note (staff only)."""
+    row = conn.execute("SELECT internal_note FROM problem_events WHERE problem_group_id = ? AND action = 'escalated' "
+                       "ORDER BY seq DESC LIMIT 1", (group_id,)).fetchone()
+    try:
+        note = json.loads(row["internal_note"]) if row and row["internal_note"] else {}
+    except ValueError:
+        return None
+    if not isinstance(note, dict):
+        return None
+    why = f"{note.get('source', '')}: {note.get('reason', '')}".strip(": ")
+    return why[:160] or None
+
+
 def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_id: str | None = None,
                unsorted: bool = False) -> list[dict]:
     """Live problems for the dashboard, ranked by the placeholder score.
@@ -266,10 +347,11 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
         "LEFT JOIN departments d ON d.id = q.department_id "
         "LEFT JOIN categories c ON c.id = q.category_id"
     ).fetchall()
+    hidden = spam_group_ids(conn)
     suspect = suspect_group_ids(conn)
     items = []
     for r in rows:
-        if r["problem_group_id"] in suspect:
+        if r["problem_group_id"] in hidden:
             continue
         effort = r["g_effort"] or r["default_effort"] or 1
         cost = r["g_cost"] or r["default_cost"] or 1
@@ -277,8 +359,9 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
         if pain_sum is None:
             pain_sum = (r["default_pain"] or 1) * r["reports"]
         item = dict(r)
-        item.update(effort=effort, cost=cost, pain_sum=pain_sum,
-                    score=round(pain_sum / (effort + cost), 2))
+        item.update(needs_look=r["problem_group_id"] in suspect, effort=effort, cost=cost, pain_sum=pain_sum,
+                    score=round(pain_sum / (effort + cost), 2),
+                    unassigned_reason=unassigned_reason(conn, r["problem_group_id"]) if r["department_id"] is None else None)
         items.append(item)
     if status and status != "all":
         items = [i for i in items if i["status"] == status]
@@ -296,7 +379,7 @@ def queue_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "all": len(rows),
         "looking_for_owner": sum(1 for r in rows if r["status"] == "looking_for_owner"),
         "with_department": sum(1 for r in rows if r["status"] == "with_department"),
-        "unsorted": sum(1 for r in rows if r["department_id"] is None),
+        "unassigned": sum(1 for r in rows if r["department_id"] is None),
         "reports": sum(r["reports"] for r in rows),
     }
 
@@ -489,20 +572,38 @@ def has_verdict(conn: sqlite3.Connection) -> bool:
     return {"verdict", "verdict_detail"} <= cols
 
 
+def spam_group_ids(conn: sqlite3.Connection) -> set[str]:
+    """Groups closed by the gate as low priority: hidden from the main queue (suspect ones stay visible)."""
+    if not has_verdict(conn):
+        return set()
+    return {r[0] for r in conn.execute("SELECT problem_group_id FROM reports WHERE verdict = 'spam'").fetchall()}
+
+
 def suspect_group_ids(conn: sqlite3.Connection) -> set[str]:
     if not has_verdict(conn):
         return set()
     return {r[0] for r in conn.execute(
-        "SELECT problem_group_id FROM reports WHERE verdict IN ('suspect', 'spam')").fetchall()}
+        "SELECT problem_group_id FROM reports WHERE verdict = 'suspect'").fetchall()}
 
 
 def review_reports(conn: sqlite3.Connection) -> list[sqlite3.Row] | None:
     """Suspect and spam reports, or None when the verdict columns do not exist yet."""
     if not has_verdict(conn):
         return None
-    return conn.execute(
+    rows = conn.execute(
         "SELECT id, created_at, image_path, notes, problem_group_id, verdict, verdict_detail FROM reports "
         "WHERE verdict IN ('suspect', 'spam') ORDER BY created_at DESC LIMIT 200").fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        ev = conn.execute(
+            "SELECT internal_note FROM problem_events WHERE problem_group_id = ? AND action = 'reopened' "
+            "AND actor_type = 'citizen' AND internal_note LIKE ? ORDER BY seq DESC LIMIT 1",
+            (r["problem_group_id"], '%"report_id":"' + r["id"] + '"%')).fetchone()
+        d["appealed"] = ev is not None
+        d["appeal_reason"] = (json.loads(ev["internal_note"]).get("reason") or "") if ev else ""
+        out.append(d)
+    return out
 
 
 def release_report(conn: sqlite3.Connection, report_id: str) -> bool:
@@ -519,6 +620,16 @@ def release_report(conn: sqlite3.Connection, report_id: str) -> bool:
 
 
 def confirm_spam(conn: sqlite3.Connection, report_id: str) -> bool:
+    """Keep it low priority. An appealed group is closed again, so it leaves the queue."""
     cur = conn.execute("UPDATE reports SET verdict = 'spam' WHERE id = ? AND verdict IN ('suspect', 'spam')",
                        (report_id,))
-    return cur.rowcount == 1
+    if cur.rowcount != 1:
+        return False
+    gid = chain_end(conn, conn.execute("SELECT problem_group_id FROM reports WHERE id = ?",
+                                       (report_id,)).fetchone()[0])
+    if _event_source(conn, gid) == ("reopened", "appeal"):
+        conn.execute(
+            "INSERT INTO problem_events (problem_group_id, action, resolution, actor_type, public_note, "
+            "internal_note) VALUES (?, 'closed', 'not_found', 'user', ?, ?)",
+            (gid, LOW_PRIORITY_FINAL_NOTE, json.dumps({"source": "staff_review"}, separators=(",", ":"))))
+    return True

@@ -174,7 +174,8 @@ def test_tracker_json_shape_and_headers(client):
     assert r.headers["etag"]
     body = r.json()
     assert set(body) == {"status", "status_label", "status_description", "plan", "plan_due_at", "report_count",
-                         "category", "ai_read", "pending", "stage", "journey", "version"}
+                         "category", "ai_read", "pending", "stage", "low_priority", "appealable", "journey",
+                         "version"}
     assert body["status"] == "looking_for_owner"
     assert body["report_count"] == 1
     assert body["category"] is None and body["ai_read"] is None

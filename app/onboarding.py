@@ -175,7 +175,7 @@ def catalogue(request: Request, conn: DB, rouute_admin: Token = None) -> Respons
     if (guard := _guard(conn, rouute_admin)) is not None:
         return guard
     rows = conn.execute(
-        "SELECT domain, name, default_pain, default_effort, default_cost, group_radius_m "
+        "SELECT domain, name, source, default_pain, default_effort, default_cost, group_radius_m "
         "FROM categories ORDER BY domain, name"
     ).fetchall()
     domains: dict[str, list[sqlite3.Row]] = {}

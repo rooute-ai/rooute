@@ -18,7 +18,7 @@
     <li class="cat-head caption"><span>Problem</span><span>Pain</span><span>Effort</span><span>Cost</span><span>Radius</span></li>
     {% for c in items %}
     <li class="cat-row">
-      <span class="title small">{{ c['name'] }}</span>
+      <span class="title small">{{ c['name'] }}{% if c['source'] == 'llm' %} <span class="caption">AI-created, please review</span>{% endif %}</span>
       <span class="pain"><span class="bar" style="width: {{ c['default_pain'] * 10 }}%"></span><span class="num">{{ c['default_pain'] }}</span></span>
       <span class="num">{{ c['default_effort'] }}</span>
       <span class="num">{{ c['default_cost'] }}</span>

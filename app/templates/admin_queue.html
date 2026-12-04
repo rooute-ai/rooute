@@ -21,7 +21,7 @@
   <a class="stat" href="/admin?status=all"><span class="caption">Open</span><span class="big">{{ counts.all }}</span></a>
   <a class="stat" href="/admin?status=looking_for_owner"><span class="caption">Looking for an owner</span><span class="big">{{ counts.looking_for_owner }}</span></a>
   <a class="stat" href="/admin?status=with_department"><span class="caption">With department</span><span class="big">{{ counts.with_department }}</span></a>
-  <a class="stat{% if counts.unsorted %} is-alert{% endif %}" href="/admin?unsorted=1"><span class="caption">Unsorted</span><span class="big">{{ counts.unsorted }}</span></a>
+  <a class="stat{% if counts.unassigned %} is-alert{% endif %}" href="/admin?unsorted=1"><span class="caption">Unassigned</span><span class="big">{{ counts.unassigned }}</span></a>
 </section>
 
 <section class="filters">
@@ -29,7 +29,7 @@
     {% for key, label in [('all', 'All'), ('looking_for_owner', 'Looking for an owner'), ('with_department', 'With department')] %}
     <a class="filter{% if status == key and not unsorted %} is-on{% endif %}" href="/admin?status={{ key }}{% if dept %}&dept={{ dept }}{% endif %}">{{ label }}</a>
     {% endfor %}
-    <a class="filter{% if unsorted %} is-on{% endif %}" href="/admin?unsorted=1">Unsorted</a>
+    <a class="filter{% if unsorted %} is-on{% endif %}" href="/admin?unsorted=1">Unassigned ({{ counts.unassigned }})</a>
   </div>
   <form method="get" action="/admin" class="dept-filter">
     <input type="hidden" name="status" value="{{ status }}">
@@ -62,10 +62,10 @@
     <tr class="{% if r['department_id'] is none %}is-unsorted{% endif %}">
       <td class="rank">{{ loop.index }}</td>
       <td>
-        <a class="problem" href="/admin/tickets/{{ r['problem_group_id'] }}">{{ r['category_name'] or 'Being identified' }}</a>
-        <span class="caption">Last report {{ r['last_report_at'][:16].replace('T', ' ') }}</span>
+        <a class="problem" href="/admin/tickets/{{ r['problem_group_id'] }}">{{ r['category_name'] or 'Being identified' }}</a>{% if r['needs_look'] %} <span class="chip">Needs a look</span>{% endif %}
+        <span class="caption">Last report {{ r['last_report_at'][:16].replace('T', ' ') }}{% if r['unassigned_reason'] %} · why: {{ r['unassigned_reason'] }}{% endif %}</span>
       </td>
-      <td>{% if r['department_name'] %}{{ r['department_name'] }}{% else %}<span class="warn">Unsorted</span>{% endif %}</td>
+      <td>{% if r['department_name'] %}{{ r['department_name'] }}{% else %}<span class="warn">Unassigned</span>{% endif %}</td>
       <td><span class="chip chip-{{ r['status'] }}">{{ labels[r['status']] }}</span></td>
       <td class="num">{{ r['reports'] }}</td>
       <td class="num"><span class="pain"><span class="bar" style="width: {{ [r['pain_sum'] * 4, 100]|min }}%"></span><span class="v">{{ r['pain_sum'] }}</span></span></td>
