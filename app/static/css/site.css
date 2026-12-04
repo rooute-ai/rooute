@@ -514,3 +514,21 @@ table.queue .mono { font-family: var(--mono); }
 .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row-actions form { margin: 0; }
 .row-actions .btn.small { width: auto; }
+
+/* ---------- Report form (declutter) ---------- */
+[hidden] { display: none !important; }
+.report-head { padding: 40px 0 16px; }
+.report-head .display { font-size: clamp(44px, 12vw, 72px); }
+.form-block { padding: 22px 0; border-top: 1px solid var(--rule); }
+.photo-drop .placeholder { justify-content: center; align-items: center; }
+.map-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.map-actions { display: flex; gap: 18px; flex-shrink: 0; }
+.link-btn { background: none; border: 0; border-bottom: 1px solid var(--ink); cursor: pointer; padding: 2px 0;
+  font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
+.link-btn:disabled { opacity: .4; cursor: default; }
+.map.is-adjusting { outline: 2px solid var(--signal-bottom); outline-offset: 3px; }
+.notes-field textarea { min-height: 72px; }
+.mic-btn { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; }
+.mic-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal-bottom); }
+.mic-btn.is-listening { background: var(--ink); color: var(--paper); }
+.mic-btn.is-listening .mic-dot { background: var(--paper); }

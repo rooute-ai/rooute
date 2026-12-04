@@ -1,5 +1,5 @@
 /* Rouute service worker: offline shell for the citizen form; live data is never cached. */
-const VERSION = "rouute-v2";
+const VERSION = "rouute-v3";
 const SHELL = [
   "/report",
   "/static/css/site.css",
