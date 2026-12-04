@@ -1,0 +1,64 @@
+<dialog id="merge-modal" class="merge-modal" aria-labelledby="merge-title">
+  <div>
+    <h2 class="h2 small" id="merge-title">Add to group</h2>
+    <p class="caption">Add this problem to another one. The older problem is suggested as the one that stays.</p>
+    <input type="search" id="merge-q" placeholder="Search problems" aria-label="Search problems" autocomplete="off">
+    <p class="caption">Likely duplicates</p>
+    <ul id="merge-list" class="merge-list"></ul>
+    <input type="text" id="merge-reason" maxlength="500" placeholder="Reason (optional)">
+    <p class="warn" id="merge-msg" role="alert" hidden></p>
+    <div class="form-actions">
+      <button class="btn small" type="button" id="merge-go" disabled>Add to group</button>
+      <button class="btn small ghost" type="button" id="merge-cancel">Cancel</button>
+    </div>
+  </div>
+</dialog>
+<style>
+.merge-modal { max-width: 560px; width: 92%; border: 2px solid var(--ink); background: var(--paper); padding: 24px; }
+.merge-modal::backdrop { background: rgba(0,0,0,.45); }
+.merge-modal input[type=search], .merge-modal input[type=text] { width: 100%; margin: 10px 0; }
+.merge-list { list-style: none; padding: 0; margin: 0 0 12px; max-height: 280px; overflow: auto; }
+.merge-list li { display: flex; gap: 12px; align-items: center; padding: 8px; border-bottom: 1px solid var(--ink); cursor: pointer; }
+.merge-list li[aria-selected=true] { outline: 2px solid var(--signal); }
+.merge-list img { width: 48px; height: 48px; object-fit: cover; }
+</style>
+<script>
+(function () {
+  var dlg = document.getElementById('merge-modal'), list = document.getElementById('merge-list');
+  var q = document.getElementById('merge-q'), msg = document.getElementById('merge-msg');
+  var go = document.getElementById('merge-go'), source = null, chosen = null, timer = null;
+  function say(t) { msg.textContent = t; msg.hidden = !t; }
+  function load() {
+    fetch('/admin/api/groups/' + source + '/candidates?q=' + encodeURIComponent(q.value), {credentials: 'same-origin'})
+      .then(function (r) { return r.json(); }).then(function (d) {
+        list.textContent = ''; chosen = null; go.disabled = true;
+        (d.candidates || []).forEach(function (c, i) {
+          var li = document.createElement('li');
+          if (c.image_path) { var im = document.createElement('img'); im.src = '/media/' + c.image_path; im.alt = ''; li.appendChild(im); }
+          var t = document.createElement('span');
+          t.textContent = c.title + ' · ' + c.created_at.slice(0, 10) + (i === 0 ? ' (suggested)' : '');
+          li.appendChild(t);
+          li.onclick = function () {
+            Array.prototype.forEach.call(list.children, function (x) { x.removeAttribute('aria-selected'); });
+            li.setAttribute('aria-selected', 'true'); chosen = c.id; go.disabled = false;
+          };
+          list.appendChild(li);
+        });
+        if (!list.children.length) list.textContent = 'No other open problems.';
+      });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-merge]'), function (b) {
+    b.addEventListener('click', function () { source = b.dataset.merge; q.value = ''; say(''); dlg.showModal(); load(); });
+  });
+  q.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(load, 250); });
+  document.getElementById('merge-cancel').onclick = function () { dlg.close(); };
+  go.onclick = function () {
+    go.disabled = true;
+    fetch('/admin/api/groups/' + source + '/merge', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({into: chosen, reason: document.getElementById('merge-reason').value})})
+      .then(function (r) { return r.json().then(function (d) { return [r.ok, d]; }); })
+      .then(function (x) { if (x[0]) { location.href = '/admin/tickets/' + chosen; } else { say(x[1].error || 'Failed'); go.disabled = false; } });
+  };
+})();
+</script>
