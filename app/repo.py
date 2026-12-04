@@ -49,7 +49,7 @@ def ensure_citizen(conn: sqlite3.Connection, citizen_id: str | None) -> str:
 
 def create_report(conn: sqlite3.Connection, citizen_id: str, image_path: str, lat: float, lng: float,
                   accuracy_m: float | None, notes: str | None) -> str:
-    """Create a report, the problem group it starts, a 'created' event and a summarize job.
+    """Create a report, the problem group it starts, a 'created' event and the first AI job (describe).
 
     Runs in the caller's transaction. Both sides of the report/group link are checked at commit.
     """
@@ -69,7 +69,7 @@ def create_report(conn: sqlite3.Connection, citizen_id: str, image_path: str, la
         (group_id,),
     )
     conn.execute(
-        "INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, input) VALUES (?, ?, ?, 'summarize', ?)",
+        "INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, input) VALUES (?, ?, ?, 'describe', ?)",
         (new_id(), report_id, group_id, json.dumps({"image_path": image_path, "notes": notes})),
     )
     return report_id
