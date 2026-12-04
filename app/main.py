@@ -137,6 +137,22 @@ async def submit_report(
     return response
 
 
+@app.get("/r/{report_id}.json", include_in_schema=False)
+def tracker_json(request: Request, report_id: str, conn: DB) -> Response:
+    """Live data for the tracker page. Same capability as the page: knowing the id is enough."""
+    if not UUID_RE.fullmatch(report_id):
+        raise HTTPException(404)
+    view = repo.tracker_view(conn, report_id)
+    if view is None:
+        raise HTTPException(404)
+    body = repo.tracker_json(view)
+    etag = f'"{body["version"]}"'
+    headers = {"Cache-Control": "no-store", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(json.dumps(body), media_type="application/json", headers=headers)
+
+
 @app.get("/r/{report_id}", response_class=HTMLResponse)
 def tracker(request: Request, report_id: str, conn: DB) -> Response:
     if not UUID_RE.fullmatch(report_id):

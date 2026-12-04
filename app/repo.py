@@ -8,6 +8,7 @@ Rules from docs/database.md:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import struct
@@ -112,6 +113,51 @@ class TrackerView:
     report_count: int
     journey: list[dict] = field(default_factory=list)
     comments: list[sqlite3.Row] = field(default_factory=list)
+    ai_read: dict | None = None
+    pending: bool = False
+    stage: str = "done"
+
+
+# ai_jobs.kind -> the stage word the citizen page shows.
+JOB_STAGES = {"describe": "describing", "triage": "checking", "route": "routing",
+              "summarize": "summarising", "embed": "embedding"}
+
+
+def ai_progress(conn: sqlite3.Connection, report_id: str) -> tuple[bool, str]:
+    """(pending, stage) from this report's unfinished jobs; the newest unfinished job is the current stage."""
+    row = conn.execute(
+        "SELECT kind FROM ai_jobs WHERE report_id = ? AND status IN ('queued', 'running') "
+        "AND kind IN ('describe', 'triage', 'route', 'summarize', 'embed') "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1", (report_id,)
+    ).fetchone()
+    return (True, JOB_STAGES[row["kind"]]) if row else (False, "done")
+
+
+def public_ai_read(raw: str | None) -> dict | None:
+    """Only the four displayed summary fields, never anything else stored in ai_summary."""
+    try:
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {k: str(data.get(k) or "") for k in ("object", "problem", "severity", "setting")}
+
+
+def tracker_json(view: "TrackerView") -> dict:
+    """Exactly what the tracker page shows, as data, plus a hash so unchanged polls can return 304."""
+    body = {
+        "status": view.status,
+        "status_label": view.status_label,
+        "report_count": view.report_count,
+        "category": view.report["category_name"],
+        "ai_read": view.ai_read,
+        "pending": view.pending,
+        "stage": view.stage,
+        "journey": [{"at": i["at"], "kind": i["kind"], "text": i["text"]} for i in view.journey],
+    }
+    body["version"] = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    return body
 
 
 def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None:
@@ -151,7 +197,11 @@ def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None
     journey += [{"at": c["created_at"], "kind": "comment", "text": c["body"]} for c in comments]
     journey.sort(key=lambda item: item["at"])
 
+    pending, stage = ai_progress(conn, report_id)
     return TrackerView(
+        pending=pending,
+        stage=stage,
+        ai_read=public_ai_read(report["ai_summary"]),
         report=report,
         status=status,
         status_label=STATUS_LABELS[status],
