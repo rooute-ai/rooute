@@ -28,7 +28,7 @@
       <td>{{ r['created_at'][:16].replace('T', ' ') }}</td>
       <td>{% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="Report photo" width="72" loading="lazy">{% endif %}</td>
       <td>{{ r['notes'] or '—' }}</td>
-      <td>{{ r['verdict'] }}{% if r['verdict_detail'] %}<span class="caption"> {{ r['verdict_detail'] }}</span>{% endif %}</td>
+      <td>{% if r['appealed'] %}<strong>appealed</strong>{% if r['appeal_reason'] %}: {{ r['appeal_reason'] }}{% endif %}<br>{% endif %}{{ r['verdict'] }}{% if r['verdict_detail'] %}<span class="caption"> {{ r['verdict_detail'] }}</span>{% endif %}</td>
       <td>
         <form method="post" action="/admin/review/{{ r['id'] }}/release" style="display:inline"><button class="btn small" type="submit">Release</button></form>
         {% if r['verdict'] != 'spam' %}<form method="post" action="/admin/review/{{ r['id'] }}/spam" style="display:inline"><button class="btn small ghost" type="submit">Confirm spam</button></form>{% endif %}
