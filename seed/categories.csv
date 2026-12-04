@@ -1,0 +1,101 @@
+id,domain,name,default_pain,default_effort,default_cost,group_radius_m
+1,Roads & traffic,Pothole,6,2,2,15
+2,Roads & traffic,Cracked or crumbling road surface,4,4,4,30
+3,Roads & traffic,Sinkhole or road collapse,10,5,5,30
+4,Roads & traffic,Faded road markings,3,2,2,100
+5,Roads & traffic,Damaged traffic sign,5,1,1,20
+6,Roads & traffic,Missing traffic sign,6,1,1,20
+7,Roads & traffic,Traffic light not working,9,3,3,30
+8,Roads & traffic,Debris blocking the road,7,1,1,30
+9,Roads & traffic,Damaged guardrail,6,3,3,30
+10,Roads & traffic,Broken speed bump,3,2,2,15
+11,Sidewalks & pedestrians,Broken pavement,5,3,3,15
+12,Sidewalks & pedestrians,Loose or uneven paving tiles,4,2,2,15
+13,Sidewalks & pedestrians,Missing manhole cover,10,1,1,10
+14,Sidewalks & pedestrians,Blocked sidewalk,5,1,1,20
+15,Sidewalks & pedestrians,Damaged curb ramp,5,3,2,10
+16,Sidewalks & pedestrians,Faded pedestrian crossing,6,2,2,20
+17,Sidewalks & pedestrians,Broken stairs or handrail,7,3,3,15
+18,Sidewalks & pedestrians,Damaged bike lane,4,3,3,30
+19,Sidewalks & pedestrians,Icy or snow-covered sidewalk,7,1,1,50
+20,Sidewalks & pedestrians,Overhanging vegetation on path,3,1,1,20
+21,Street lighting & electricity,Street light out,4,1,1,30
+22,Street lighting & electricity,Street light flickering,2,1,1,30
+23,Street lighting & electricity,Street light on during the day,1,1,1,30
+24,Street lighting & electricity,Damaged lamp post,6,3,3,15
+25,Street lighting & electricity,Exposed electrical wires,10,2,1,10
+26,Street lighting & electricity,Damaged electrical cabinet,8,2,2,10
+27,Street lighting & electricity,Park lighting out,3,1,1,50
+28,Street lighting & electricity,Underpass or tunnel lighting out,6,2,1,30
+29,Street lighting & electricity,Fallen power line,10,4,4,30
+30,Street lighting & electricity,Damaged festive decoration,2,1,1,30
+31,Waste & cleanliness,Overflowing public bin,4,1,1,20
+32,Waste & cleanliness,Damaged public bin,3,1,1,10
+33,Waste & cleanliness,Illegal dumping,6,2,2,30
+34,Waste & cleanliness,Bulky waste left on street,4,1,1,20
+35,Waste & cleanliness,Missed waste collection,5,1,1,50
+36,Waste & cleanliness,Littered street or square,3,1,1,50
+37,Waste & cleanliness,Dog waste,2,1,1,20
+38,Waste & cleanliness,Broken glass on path,6,1,1,15
+39,Waste & cleanliness,Hazardous waste dumped,9,3,3,30
+40,Waste & cleanliness,Full recycling container,3,1,1,10
+41,"Water, sewer & drainage",Clogged storm drain,5,2,1,20
+42,"Water, sewer & drainage",Flooded street,8,3,3,100
+43,"Water, sewer & drainage",Burst water main,9,4,4,50
+44,"Water, sewer & drainage",Leaking fire hydrant,5,2,2,10
+45,"Water, sewer & drainage",Sewage overflow or smell,8,3,3,50
+46,"Water, sewer & drainage",Missing drain grate,8,1,1,10
+47,"Water, sewer & drainage",Broken decorative fountain,2,2,2,20
+48,"Water, sewer & drainage",Broken drinking fountain,3,2,1,10
+49,"Water, sewer & drainage",Clogged public toilet,6,1,1,10
+50,"Water, sewer & drainage",Public toilet closed or damaged,5,2,2,10
+51,Parks & green spaces,Fallen tree,8,2,2,30
+52,Parks & green spaces,Dangerous hanging branch,7,2,2,20
+53,Parks & green spaces,Overgrown grass,2,1,1,50
+54,Parks & green spaces,Dead tree,5,3,3,20
+55,Parks & green spaces,Damaged park bench,3,2,1,10
+56,Parks & green spaces,Broken playground equipment,8,3,3,20
+57,Parks & green spaces,Unsafe playground surface,6,3,4,20
+58,Parks & green spaces,Damaged park fence,3,2,2,30
+59,Parks & green spaces,Ragweed or invasive plants,4,2,1,50
+60,Parks & green spaces,Damaged flower bed,1,1,1,20
+61,Public transport,Damaged bus shelter,5,3,3,15
+62,Public transport,Missing timetable,2,1,1,15
+63,Public transport,Broken ticket machine,4,2,3,10
+64,Public transport,Damaged stop sign,3,1,1,15
+65,Public transport,Tram track damage,8,5,5,30
+66,Public transport,Stop not wheelchair accessible,5,4,4,15
+67,Public transport,Broken departure display,3,2,3,15
+68,Public transport,Dirty bus shelter,2,1,1,15
+69,Public transport,Broken bike-share station,3,2,2,15
+70,Public transport,Abandoned bike or e-scooter,2,1,1,20
+71,Vehicles & parking,Abandoned car,3,2,1,20
+72,Vehicles & parking,Illegal parking,3,1,1,20
+73,Vehicles & parking,Blocked disabled parking space,5,1,1,10
+74,Vehicles & parking,Broken parking meter,3,2,2,10
+75,Vehicles & parking,Damaged parking sign,2,1,1,15
+76,Vehicles & parking,Faded parking lines,1,2,2,30
+77,Vehicles & parking,Blocked fire access route,9,1,1,20
+78,Vehicles & parking,Wrecked vehicle leaking fluids,7,3,2,20
+79,Vehicles & parking,Blocked driveway,4,1,1,10
+80,Vehicles & parking,E-scooter blocking the sidewalk,3,1,1,15
+81,Public buildings & structures,Graffiti on public property,2,2,2,20
+82,Public buildings & structures,Vandalised public property,4,2,2,20
+83,Public buildings & structures,Broken window on public building,5,2,2,10
+84,Public buildings & structures,Damaged monument or statue,3,3,3,10
+85,Public buildings & structures,Damaged notice board,1,1,1,10
+86,Public buildings & structures,Broken public clock,1,2,2,10
+87,Public buildings & structures,Building entrance not accessible,5,4,4,10
+88,Public buildings & structures,Damaged bridge,8,5,5,50
+89,Public buildings & structures,Damaged retaining wall,7,4,5,30
+90,Public buildings & structures,Loose facade or falling debris,10,3,4,20
+91,"Environment, animals & safety",Dead animal on road,5,1,1,30
+92,"Environment, animals & safety",Stray dog,5,2,1,100
+93,"Environment, animals & safety",Rats or other pests,6,3,2,50
+94,"Environment, animals & safety",Wasp nest in a public area,6,1,1,10
+95,"Environment, animals & safety",Noise disturbance,4,2,1,100
+96,"Environment, animals & safety",Burning waste or smoke,7,2,1,100
+97,"Environment, animals & safety",Polluted river or lake,7,4,4,200
+98,"Environment, animals & safety",Damaged riverbank or beach,4,3,3,50
+99,"Environment, animals & safety",Road not cleared of snow,8,2,2,200
+100,"Environment, animals & safety",Unsafe construction site,7,2,1,30
