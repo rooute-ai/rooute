@@ -51,7 +51,7 @@ def read_in_browser_reader(tmp_path: Path, files: dict[str, bytes]) -> dict:
 
 def test_reads_north_east_position(tmp_path):
     data = jpeg({1: "N", 2: (50.0, 5.0, 0.0), 3: "E", 4: (14.0, 25.0, 0.0)})
-    got = read_in_browser_reader(tmp_path, {"praha": data})["praha"]
+    got = read_in_browser_reader(tmp_path, {"gps_photo": data})["gps_photo"]
     assert got["lat"] == pytest.approx(50.083333, abs=1e-5)
     assert got["lng"] == pytest.approx(14.416667, abs=1e-5)
 

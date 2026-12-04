@@ -44,12 +44,16 @@
   </div>
 
   <div class="form-block">
-    <label class="field notes-field" for="notes">
-      <textarea name="notes" id="notes" maxlength="1000" placeholder="What is it, and how bad? (optional)">{{ values.get('notes', '') }}</textarea>
-    </label>
-    <button type="button" class="link-btn mic-btn" id="mic-btn" hidden aria-pressed="false">
-      <span class="mic-dot" aria-hidden="true"></span><span id="mic-label">Dictate</span>
-    </button>
+    <div class="notes-box">
+      <label class="notes-field" for="notes">
+        <textarea name="notes" id="notes" maxlength="1000" placeholder="What is it, and how bad? (optional)">{{ values.get('notes', '') }}</textarea>
+      </label>
+      <div class="notes-foot">
+        <button type="button" class="link-btn mic-btn" id="mic-btn" hidden aria-pressed="false">
+          <span class="mic-dot" aria-hidden="true"></span><span id="mic-label">Dictate</span>
+        </button>
+      </div>
+    </div>
   </div>
 
   <div class="submit-bar">

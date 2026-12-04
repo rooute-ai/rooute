@@ -527,8 +527,13 @@ table.queue .mono { font-family: var(--mono); }
   font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
 .link-btn:disabled { opacity: .4; cursor: default; }
 .map.is-adjusting { outline: 2px solid var(--signal-bottom); outline-offset: 3px; }
-.notes-field textarea { min-height: 72px; }
-.mic-btn { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; }
+.notes-box { border: 1px solid var(--ink); }
+.notes-field { display: block; }
+.notes-field textarea { display: block; width: 100%; min-height: 96px; border: 0; background: transparent;
+  font: inherit; font-size: 18px; padding: 12px 14px; color: var(--ink); border-radius: 0; resize: vertical; }
+.notes-field textarea:focus { outline: 2px solid var(--signal-bottom); outline-offset: -2px; }
+.notes-foot { display: flex; justify-content: flex-end; padding: 8px 14px; background: var(--paper-2); }
+.mic-btn { display: inline-flex; align-items: center; gap: 8px; }
 .mic-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal-bottom); }
 .mic-btn.is-listening { background: var(--ink); color: var(--paper); }
 .mic-btn.is-listening .mic-dot { background: var(--paper); }
