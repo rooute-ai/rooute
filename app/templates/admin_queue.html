@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+{% set labels = {'looking_for_owner': 'Looking for an owner', 'with_department': 'With department', 'closed': 'Closed'} %}
+<section class="dash-head rise">
+  <div>
+    <p class="caption">Admin · {{ counts.all }} open problems · {{ counts.reports }} reports</p>
+    <h1 class="h1" style="margin-top:12px">Dash<span class="signal">board</span></h1>
+  </div>
+  <form method="post" action="/admin/logout"><button class="btn ghost small" type="submit">Sign out</button></form>
+</section>
+
+<nav class="subnav caption">
+  <a href="/admin" class="is-here">Queue</a>
+  <a href="/admin/setup">Setup</a>
+  <a href="/admin/reports">All reports</a>
+</nav>
+
+<section class="stats rise d1">
+  <a class="stat" href="/admin?status=all"><span class="caption">Open</span><span class="big">{{ counts.all }}</span></a>
+  <a class="stat" href="/admin?status=looking_for_owner"><span class="caption">Looking for an owner</span><span class="big">{{ counts.looking_for_owner }}</span></a>
+  <a class="stat" href="/admin?status=with_department"><span class="caption">With department</span><span class="big">{{ counts.with_department }}</span></a>
+  <a class="stat{% if counts.unsorted %} is-alert{% endif %}" href="/admin?unsorted=1"><span class="caption">Unsorted</span><span class="big">{{ counts.unsorted }}</span></a>
+</section>
+
+<section class="filters">
+  <div class="chips-filter">
+    {% for key, label in [('all', 'All'), ('looking_for_owner', 'Looking for an owner'), ('with_department', 'With department')] %}
+    <a class="filter{% if status == key and not unsorted %} is-on{% endif %}" href="/admin?status={{ key }}{% if dept %}&dept={{ dept }}{% endif %}">{{ label }}</a>
+    {% endfor %}
+    <a class="filter{% if unsorted %} is-on{% endif %}" href="/admin?unsorted=1">Unsorted</a>
+  </div>
+  <form method="get" action="/admin" class="dept-filter">
+    <input type="hidden" name="status" value="{{ status }}">
+    <select name="dept" aria-label="Filter by department" onchange="this.form.submit()">
+      <option value="">All departments</option>
+      {% for d in departments %}
+      <option value="{{ d['id'] }}"{% if dept == d['id'] %} selected{% endif %}>{{ d['name'] }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</section>
+
+{% if rows %}
+<table class="queue">
+  <thead>
+    <tr>
+      <th class="rank">#</th>
+      <th>Problem</th>
+      <th>Department</th>
+      <th>Status</th>
+      <th class="num">Reports</th>
+      <th class="num">Pain</th>
+      <th class="num">Effort · cost</th>
+      <th class="num">Score</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr class="{% if r['department_id'] is none %}is-unsorted{% endif %}">
+      <td class="rank">{{ loop.index }}</td>
+      <td>
+        <a class="problem" href="/admin/tickets/{{ r['problem_group_id'] }}">{{ r['category_name'] or 'Being identified' }}</a>
+        <span class="caption">Last report {{ r['last_report_at'][:16].replace('T', ' ') }}</span>
+      </td>
+      <td>{% if r['department_name'] %}{{ r['department_name'] }}{% else %}<span class="warn">Unsorted</span>{% endif %}</td>
+      <td><span class="chip chip-{{ r['status'] }}">{{ labels[r['status']] }}</span></td>
+      <td class="num">{{ r['reports'] }}</td>
+      <td class="num"><span class="pain"><span class="bar" style="width: {{ [r['pain_sum'] * 4, 100]|min }}%"></span><span class="v">{{ r['pain_sum'] }}</span></span></td>
+      <td class="num mono">{{ r['effort'] }} · {{ r['cost'] }}</td>
+      <td class="num score">{{ r['score'] }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty">
+  <p class="h2">Nothing to route.</p>
+  <p class="lede" style="margin-top:12px">New reports appear here as citizens send them.</p>
+</section>
+{% endif %}
+<p class="caption" style="margin-top:20px">Ranked by pain ÷ (effort + cost). Placeholder ranking until the ranking function is decided.</p>
+{% endblock %}
