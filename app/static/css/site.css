@@ -580,3 +580,6 @@ table.queue .mono { font-family: var(--mono); }
   .journey li.fresh { animation: rise .6s var(--ease) both; }
 }
 @keyframes live-pulse { 50% { opacity: .35; } }
+
+.note-lines { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 2px; font-size: 0.9rem; }
+.note-lines .caption { display: inline-block; min-width: 110px; }

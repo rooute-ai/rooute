@@ -14,6 +14,8 @@ from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from .notes import note_lines
+
 from .config import Settings
 from .db import connect, get_setting
 from .glyph import glyph_svg
@@ -23,6 +25,7 @@ ADMIN_COOKIE = "rouute_admin"
 ADMIN_SESSION_SECONDS = 8 * 3600
 
 templates = Jinja2Templates(directory=APP_DIR / "templates")
+templates.env.filters["note_lines"] = note_lines
 templates.env.globals["glyph"] = glyph_svg
 
 
