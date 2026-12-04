@@ -1,4 +1,5 @@
 """AI worker: summary on the phone NPU (LFM3 via the MartiNPU proxy), embedding + triage in this stack (phone)."""
+import gate
 import array, base64, io, json, math, os, sqlite3, time, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
 
@@ -125,7 +126,7 @@ def stage_describe(db, job):
         if job["attempts"] + 1 < 5:
             raise
         print("vision failed, continuing without it:", e, flush=True)
-    enqueue(db, job, "summarize")
+    enqueue(db, job, "gate")
 
 
 def enqueue(db, job, kind):
@@ -167,7 +168,7 @@ MAX_STAGE_S = int(os.environ.get("MAX_STAGE_S", "120"))  # cap per model when th
 
 # One stage per phone model. The phone holds one model at a time, so the loop drains a stage's whole queue
 # before moving to the next stage (a switch costs seconds, a call ~0.3 s).
-STAGES = {"describe": stage_describe, "summarize": stage_summarize, "embed": stage_embed}
+STAGES = {"describe": stage_describe, "gate": lambda db, job: gate.stage_gate(db, job, enqueue), "summarize": stage_summarize, "embed": stage_embed}
 
 
 def next_job(db, kind):
@@ -184,6 +185,7 @@ def main():
             print("category embedding failed, retrying:", e, flush=True); time.sleep(10)
     if "ai_vision" not in [r[1] for r in db.execute("PRAGMA table_info(report)")]:
         db.execute("ALTER TABLE report ADD COLUMN ai_vision TEXT"); db.commit()
+    gate.migrate(db)
     kinds, cur, since = list(STAGES), 0, time.monotonic()
     while True:
         # Stay on the current model while it has work, but after MAX_STAGE_S yield to any other model with work.

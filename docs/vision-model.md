@@ -41,6 +41,8 @@ Latency 2.9 to 3.3 s per photo (2 questions, about 600 input tokens, direct over
 ## Suggested rule
 Reject as spam when `real_problem < 0.3` or top `kind` is person_selfie/meme_or_screenshot with p > 0.7; accept when `real_problem > 0.8`; otherwise send to human/escalation. Thresholds are guesses from 6 images.
 
+Implemented as the worker stage `gate` (`app/gate.py`, runs after `describe`): verdict ok/suspect/spam stored in `report.verdict` / `verdict_detail`; spam is not forwarded to `summarize` and never deleted.
+
 ## Risks
 - n=6: broken lamp in daylight was missed (a dark lamp is subtle); a synthetic screenshot got only 0.54. Calibrate on real photos before trusting.
 - Image-token cost: unresized phone photos can blow the 4096 ctx (a 1 MB data URL in `state` counted 104k tokens); always downscale.
