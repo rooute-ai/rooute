@@ -3,6 +3,8 @@ import gate
 import array, base64, io, json, math, os, sqlite3, time, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
 
+import route_stage
+
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "rouute.db")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "embeddinggemma-300m")
 PROXY = os.environ.get("MARTINPU_URL", "").rstrip("/")
@@ -162,13 +164,16 @@ def stage_embed(db, job):
                (blob(v), EMBED_MODEL, best["id"], 1 - dist, best["default_pain"], rep["id"]))
     db.execute("UPDATE problem_group SET category_id=?, summary=?, embedding=?, embedding_model=?, described_at=? WHERE id=?",
                (best["id"], rep["ai_summary"], blob(v), EMBED_MODEL, now(), rep["problem_group_id"]))
+    enqueue(db, job, "route")
 
 
 MAX_STAGE_S = int(os.environ.get("MAX_STAGE_S", "120"))  # cap per model when the queue cannot be beaten
 
 # One stage per phone model. The phone holds one model at a time, so the loop drains a stage's whole queue
 # before moving to the next stage (a switch costs seconds, a call ~0.3 s).
-STAGES = {"describe": stage_describe, "gate": lambda db, job: gate.stage_gate(db, job, enqueue), "summarize": stage_summarize, "embed": stage_embed}
+# d1-3b stages (describe, gate, route) sit together so the loop rotates through the phone model that is already loaded.
+STAGES = {"describe": stage_describe, "gate": lambda db, job: gate.stage_gate(db, job, enqueue),
+          "route": route_stage.stage_route, "summarize": stage_summarize, "embed": stage_embed}
 
 
 def next_job(db, kind):
@@ -186,6 +191,7 @@ def main():
     if "ai_vision" not in [r[1] for r in db.execute("PRAGMA table_info(report)")]:
         db.execute("ALTER TABLE report ADD COLUMN ai_vision TEXT"); db.commit()
     gate.migrate(db)
+    route_stage.load_seed(db)
     kinds, cur, since = list(STAGES), 0, time.monotonic()
     while True:
         # Stay on the current model while it has work, but after MAX_STAGE_S yield to any other model with work.

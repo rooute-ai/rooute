@@ -1,0 +1,9 @@
+id,name,contact_email,contact_phone,description
+roads,Roads & traffic,roads@example.invalid,+000 000 0101,"Roads, pavements, bike lanes, traffic signs, crossings and public transport stops."
+waste,Waste,waste@example.invalid,+000 000 0102,"Bins, litter, illegal dumping, recycling containers and street cleaning."
+lighting,Public lighting,lighting@example.invalid,+000 000 0103,"Street lights, lit crossings and public electrical installations."
+water,Water & sewer,water@example.invalid,+000 000 0104,"Water mains, hydrants, sewers, storm drains, fountains and public toilets."
+parks,Parks & greenery,parks@example.invalid,+000 000 0105,"Parks, trees, playgrounds, lawns and green spaces."
+building,Building & safety,building@example.invalid,+000 000 0106,"Public buildings, bridges, walls, monuments, facades and construction sites."
+environment,Environment,environment@example.invalid,+000 000 0107,"Pollution, pests, dead animals, rivers, lakes and burning waste."
+order,Public order,order@example.invalid,+000 000 0108,"Illegal parking, abandoned vehicles, vandalism, graffiti, noise and stray animals."
