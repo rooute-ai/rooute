@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
--- Application settings: admin password hash, signing secret, municipality area, onboarding flag.
+-- Application settings: admin password hash, signing secret, onboarding flag.
 -- Not part of the agreed domain design; it holds configuration only.
 CREATE TABLE IF NOT EXISTS settings (
     key    TEXT PRIMARY KEY,

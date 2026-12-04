@@ -2,7 +2,7 @@
 {% block title %}Setup · review{% endblock %}
 {% block content %}
 <section class="setup-head rise">
-  <p class="caption">Setup · 04</p>
+  <p class="caption">Setup · 03</p>
   <h1 class="h1" style="margin-top:12px">How problems <span class="signal">travel</span></h1>
   <p class="lede" style="margin-top:18px">This is what the routing AI works from. A problem goes to the department whose description fits it best. If nobody fits, it waits in the unsorted pile for a human.</p>
 </section>
@@ -15,7 +15,6 @@
 <section class="summary">
   <dl class="meta">
     <div><dt class="caption">Municipality</dt><dd>{{ municipality }}</dd></div>
-    <div><dt class="caption">Area</dt><dd>{% if area %}{{ '%.4f'|format(area[0]) }}, {{ '%.4f'|format(area[1]) }} · {{ '%g'|format(area[2]) }} km{% else %}not set{% endif %}</dd></div>
     <div><dt class="caption">Departments</dt><dd>{{ departments|length }}</dd></div>
     <div><dt class="caption">Problem types</dt><dd>{{ catalogue_count }}</dd></div>
   </dl>
