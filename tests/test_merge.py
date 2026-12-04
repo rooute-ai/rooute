@@ -130,7 +130,9 @@ def test_review_tab_with_columns(staff):
     rid = conn.execute("SELECT id FROM reports").fetchone()[0]
     conn.execute("UPDATE reports SET verdict = 'suspect', verdict_detail = 'looks fake'")
     conn.commit()
-    assert repo.queue_rows(conn) == []
+    rows = repo.queue_rows(conn)
+    assert len(rows) == 1 and rows[0]["needs_look"] and repo.queue_counts(conn)["all"] == 1
+    assert "Needs a look" in staff.get("/admin").text
     page = staff.get("/admin/review").text
     assert "looks fake" in page and "Release" in page and "Confirm spam" in page
     jobs = conn.execute("SELECT COUNT(*) FROM ai_jobs").fetchone()[0]
@@ -215,3 +217,11 @@ def test_appeal_on_normal_report_rejected(staff):
     rid = db_for(staff).execute("SELECT id FROM reports").fetchone()[0]
     assert staff.post(f"/r/{rid}/appeal").status_code == 409
     assert staff.post(f"/r/{ZERO}/appeal").status_code == 404
+
+
+def test_spam_group_hidden_from_queue(staff):
+    submit(staff)
+    conn = db_for(staff)
+    conn.execute("UPDATE reports SET verdict = 'spam'")
+    conn.commit()
+    assert repo.queue_rows(conn) == [] and repo.queue_counts(conn)["all"] == 0

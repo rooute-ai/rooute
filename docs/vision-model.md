@@ -39,7 +39,7 @@ Latency 2.9 to 3.3 s per photo (2 questions, about 600 input tokens, direct over
 | spam: fake chat screenshot | meme_or_screenshot 0.39, other 0.27 | 0.54 (weak) |
 
 ## Suggested rule
-Reject as spam when `real_problem < 0.3` or top `kind` is person_selfie/meme_or_screenshot with p > 0.7; accept when `real_problem > 0.8`; otherwise send to human/escalation. Thresholds are guesses from 6 images.
+Reject as spam when `real_problem < 0.3` or top `kind` is person_selfie/meme_or_screenshot with p > 0.7; accept when `real_problem > 0.8`; otherwise send to human/escalation. Leniency: an unsure photo (`real_problem` >= 0.5, only reason `vision_uncertain`, not a bad kind) is `ok` when the notes score `text_real` >= 0.7 (constants `UNSURE_REAL`, `NOTES_VOUCH`); with no notes, weak notes or `real_problem` < 0.5 it stays suspect. Suspect reports still go on to `summarize` and show in the admin queue with a "Needs a look" chip (and in /admin/review); only spam is hidden from the queue. Thresholds are guesses from 6 images.
 
 Implemented as the worker stage `gate` (`app/gate.py`, runs after `describe`): verdict ok/suspect/spam stored in `report.verdict` / `verdict_detail`; spam is not forwarded to `summarize` and never deleted.
 

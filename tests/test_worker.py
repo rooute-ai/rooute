@@ -140,6 +140,9 @@ def test_gate_combine_without_photo(text, verdict, reason):
 
 @pytest.mark.parametrize("vision, text, cheap, verdict, reason", [
     (vis(), 0.9, ([], []), "ok", None),
+    (vis("other", 0.9, 0.695), 0.755, ([], []), "ok", None),                             # good notes vouch for unsure photo
+    (vis("other", 0.9, 0.695), None, ([], []), "suspect", "vision_uncertain"),
+    (vis("other", 0.9, 0.4), 0.9, ([], []), "suspect", "vision_uncertain"),
     (vis(), None, ([], []), "ok", None),                                                 # photo-only report passes
     (vis(rp=0.1), 0.9, ([], []), "spam", "not_real_problem"),
     (vis("person_selfie", 0.9, 0.9), None, ([], []), "spam", "selfie_or_meme"),
