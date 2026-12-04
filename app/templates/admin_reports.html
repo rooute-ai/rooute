@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Admin · reports{% endblock %}
+{% block content %}
+<section style="padding:56px 0 24px; display:flex; justify-content:space-between; align-items:end; gap:24px; flex-wrap:wrap">
+  <div>
+    <p class="caption">Admin</p>
+    <h1 class="h1" style="margin-top:12px">Reports</h1>
+  </div>
+  <form method="post" action="/admin/logout"><button class="btn ghost" type="submit" style="width:auto">Sign out</button></form>
+</section>
+<table class="data">
+  <thead><tr><th>Created</th><th>Report</th><th>Location</th><th>Accuracy</th><th>Notes</th><th>Latest event</th></tr></thead>
+  <tbody>
+  {% for r in reports %}
+    <tr>
+      <td>{{ r['created_at'][:16].replace('T', ' ') }}</td>
+      <td><a href="/r/{{ r['id'] }}">{{ r['id'][:8] }}</a></td>
+      <td>{{ '%.5f'|format(r['lat']) }}, {{ '%.5f'|format(r['lng']) }}</td>
+      <td>{{ '±%d m'|format(r['accuracy_m']) if r['accuracy_m'] is not none else '—' }}</td>
+      <td>{{ r['notes'] or '—' }}</td>
+      <td>{{ r['latest_action'] or '—' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">No reports yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

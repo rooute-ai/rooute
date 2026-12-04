@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}My reports{% endblock %}
+{% block content %}
+<section style="padding:56px 0 24px">
+  <p class="caption">This device</p>
+  <h1 class="h1" style="margin-top:12px">My <span class="signal">reports</span></h1>
+</section>
+{% if reports %}
+<ul class="report-list">
+  {% for r in reports %}
+  <li>
+    <a href="/r/{{ r['id'] }}">
+      {% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="">{% else %}<span class="thumb"></span>{% endif %}
+      <span>
+        <span class="title">{{ (r['notes'] or 'Problem')[:60] }}</span>
+        <br><span class="caption">{{ r['created_at'][:10] }}</span>
+      </span>
+      <span class="arrow">→</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="lede">No reports from this device yet.</p>
+<p style="margin-top:28px"><a class="btn" href="/report" style="width:auto">Make a report <span class="arrow">→</span></a></p>
+{% endif %}
+{% endblock %}

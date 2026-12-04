@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Setup · review{% endblock %}
+{% block content %}
+<section class="setup-head rise">
+  <p class="caption">Setup · 04</p>
+  <h1 class="h1" style="margin-top:12px">How problems <span class="signal">travel</span></h1>
+  <p class="lede" style="margin-top:18px">This is what the routing AI works from. A problem goes to the department whose description fits it best. If nobody fits, it waits in the unsorted pile for a human.</p>
+</section>
+{% include "_stepper.html" %}
+
+{% if blockers %}
+<div class="errors" role="alert">{% for b in blockers %}<p>— {{ b }}</p>{% endfor %}</div>
+{% endif %}
+
+<section class="summary">
+  <dl class="meta">
+    <div><dt class="caption">Municipality</dt><dd>{{ municipality }}</dd></div>
+    <div><dt class="caption">Area</dt><dd>{% if area %}{{ '%.4f'|format(area[0]) }}, {{ '%.4f'|format(area[1]) }} · {{ '%g'|format(area[2]) }} km{% else %}not set{% endif %}</dd></div>
+    <div><dt class="caption">Departments</dt><dd>{{ departments|length }}</dd></div>
+    <div><dt class="caption">Problem types</dt><dd>{{ catalogue_count }}</dd></div>
+  </dl>
+</section>
+
+<section class="list-block" style="margin-top:40px">
+  <h2 class="h2">Departments</h2>
+  <div class="cards">
+    {% for d in departments %}
+    <article class="dept-card">
+      <header>
+        <h3 class="h2 small">{{ d['name'] }}</h3>
+        <span class="caption">{{ d['contact_email'] or '' }}{% if d['contact_email'] and d['contact_phone'] %} · {% endif %}{{ d['contact_phone'] or '' }}</span>
+      </header>
+      <p class="desc">{{ d['description'] }}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<form method="post" action="/admin/setup/finish" class="form-actions" style="margin-top:56px">
+  <button class="btn" type="submit" {% if blockers %}disabled{% endif %}>Finish setup <span class="arrow">→</span></button>
+</form>
+<div class="form-actions" style="margin-top:20px">
+  <a class="btn ghost" href="/admin/setup/catalogue" style="width:auto">← Problem types</a>
+</div>
+{% endblock %}

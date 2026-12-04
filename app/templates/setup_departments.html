@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Setup · departments{% endblock %}
+{% block content %}
+<section class="setup-head rise">
+  <p class="caption">Setup · 02</p>
+  <h1 class="h1" style="margin-top:12px">Who <span class="signal">handles</span> what</h1>
+  <p class="lede" style="margin-top:18px">Describe each department in plain words. Rouute reads these descriptions to decide where a problem belongs. Give a shared inbox or phone line, because reports go to a team, never to a person.</p>
+</section>
+{% include "_stepper.html" %}
+
+{% if errors %}
+<div class="errors" role="alert">{% for e in errors %}<p>— {{ e }}</p>{% endfor %}</div>
+{% endif %}
+
+<section class="list-block">
+  <h2 class="h2">Departments <span class="caption">{{ departments|length }} added</span></h2>
+  {% if departments %}
+  <ul class="rows">
+    {% for d in departments %}
+    <li class="row-item">
+      <div>
+        <span class="title">{{ d['name'] }}</span>
+        <div class="caption" style="margin-top:6px">{{ d['contact_email'] or '' }}{% if d['contact_email'] and d['contact_phone'] %} · {% endif %}{{ d['contact_phone'] or '' }}</div>
+        <p class="desc">{{ d['description'] }}</p>
+      </div>
+      <form method="post" action="/admin/setup/departments/{{ d['id'] }}/delete">
+        <button class="btn ghost small" type="submit">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="lede" style="margin-top:14px">No departments yet.</p>
+  {% endif %}
+</section>
+
+<section class="list-block" style="margin-top:48px">
+  <h2 class="h2">Add a department</h2>
+  <form method="post" action="/admin/setup/departments" class="setup-form" style="margin-top:18px">
+    <label class="field-block">
+      <span class="caption">Name</span>
+      <input type="text" name="name" value="{{ values.name }}" maxlength="80" required placeholder="e.g. Public lighting">
+    </label>
+    <label class="field-block">
+      <span class="caption">Shared inbox</span>
+      <input type="text" name="contact_email" value="{{ values.contact_email }}" maxlength="200" placeholder="lighting@city.example">
+    </label>
+    <label class="field-block">
+      <span class="caption">Shared phone line (optional if you gave an inbox)</span>
+      <input type="text" name="contact_phone" value="{{ values.contact_phone }}" maxlength="40" placeholder="+420 000 000 000">
+    </label>
+    <label class="field-block">
+      <span class="caption">What this department handles ({{ min_description }}+ characters)</span>
+      <textarea name="description" rows="4" maxlength="1000" required placeholder="e.g. Street lights, lamp posts and the electrical cabinets that power them, including park lighting.">{{ values.description }}</textarea>
+    </label>
+    <div class="form-actions">
+      <button class="btn" type="submit">Add department <span class="arrow">+</span></button>
+    </div>
+  </form>
+</section>
+
+<div class="form-actions" style="margin-top:48px">
+  <a class="btn ghost" href="/admin/setup/area" style="width:auto">← Area</a>
+  <a class="btn" href="/admin/setup/catalogue" style="width:auto">Problem types →</a>
+</div>
+{% endblock %}

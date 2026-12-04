@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Setup{% endblock %}
+{% block content %}
+<section class="setup-head rise">
+  <p class="caption">Admin · setup · {{ done_count }} of 4 done</p>
+  <h1 class="h1" style="margin-top:12px">Set up <span class="signal">{{ municipality }}</span></h1>
+  <p class="lede" style="margin-top:18px">Four steps tell Rouute where your city is, who owns which problems, and where each report should go.</p>
+</section>
+{% include "_stepper.html" %}
+<section class="setup-cards rise d1">
+  {% for s in steps %}
+  <a class="setup-card{% if s.done %} is-done{% endif %}" href="{{ s.href }}">
+    <span class="n">{{ s.n }}</span>
+    <span class="h2">{{ s.title }}</span>
+    <span class="caption">{% if s.done %}Done · edit{% else %}Start{% endif %} <span class="arrow">→</span></span>
+  </a>
+  {% endfor %}
+</section>
+{% if onboarded %}
+<p class="caption" style="margin-top:28px">Setup is complete. You can revisit any step at any time.</p>
+{% endif %}
+{% endblock %}

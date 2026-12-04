@@ -1,0 +1,9 @@
+<nav class="stepper" aria-label="Setup steps">
+  {% for s in steps %}
+  <a class="step-tab{% if s.current %} is-current{% endif %}{% if s.done %} is-done{% endif %}" href="{{ s.href }}"{% if s.current %} aria-current="step"{% endif %}>
+    <span class="n">{{ s.n }}</span>
+    <span class="t">{{ s.title }}</span>
+    <span class="mark" aria-hidden="true">{% if s.done %}●{% else %}○{% endif %}</span>
+  </a>
+  {% endfor %}
+</nav>

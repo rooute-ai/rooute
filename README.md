@@ -111,3 +111,24 @@ A municipality should be able to adopt this by downloading the repo and running 
 - Tech stack (not chosen yet).
 - Database choice (must work out of the box inside the Docker volume).
 - Whether to fingerprint devices for spam resistance beyond CAPTCHA.
+
+## Running it
+
+### With Docker (what a municipality does)
+
+```sh
+cp .env.example .env      # set PUBLIC_BASE_URL, MUNICIPALITY_NAME, Turnstile + tunnel keys
+docker compose up -d
+docker compose logs rooute   # prints the QR link, admin link and the generated admin password
+```
+
+### Locally (development)
+
+```sh
+uv sync
+ROUUTE_DATA_DIR=./data uv run uvicorn app.main:app --reload
+uv run pytest
+```
+
+On first start Rouute creates its SQLite database, a signing secret and the citizen QR code
+(`data/qr.png`). If `ADMIN_PASSWORD` is empty, a password is generated and printed once.
