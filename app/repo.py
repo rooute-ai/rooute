@@ -21,6 +21,8 @@ STATUS_LABELS = {
     "closed": "Closed",
 }
 
+ASSIGNED_LABEL = "Assigned to a team"  # assigned, not yet accepted: the status key stays looking_for_owner
+
 # Citizens never read the internal verdict word. Gate-closed reports are "low priority", with a way to appeal.
 LOW_PRIORITY_NOTE = ("This report was triaged as a low priority issue. It is not being worked on right now. "
                      "If you think this is a mistake, you can appeal.")
@@ -237,7 +239,8 @@ def tracker_view(conn: sqlite3.Connection, report_id: str) -> TrackerView | None
     appealable = action == "closed" and source == "gate"
     appealed = action == "reopened" and source == "appeal"
     low_priority = appealable or (action == "closed" and source == "staff_review")
-    label = (LOW_PRIORITY_LABEL if low_priority else APPEAL_LABEL if appealed else STATUS_LABELS[status])
+    label = (LOW_PRIORITY_LABEL if low_priority else APPEAL_LABEL if appealed
+             else ASSIGNED_LABEL if action == "assigned" else STATUS_LABELS[status])
 
     # Every group that merged (directly or through others) into this one.
     chain_ids = [r["id"] for r in conn.execute(

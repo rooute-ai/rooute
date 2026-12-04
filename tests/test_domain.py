@@ -63,6 +63,7 @@ def test_status_follows_latest_event(conn):
     gid = group_of(conn, rid)
     add_event(conn, gid, "assigned")
     assert repo.public_status(repo.latest_action(conn, gid)) == "looking_for_owner"
+    assert repo.tracker_view(conn, rid).status_label == "Assigned to a team"  # assigned is not "looking for an owner"
     add_event(conn, gid, "accepted", public_note="Accepted by the lighting team")
     assert repo.tracker_view(conn, rid).status == "with_department"
     add_event(conn, gid, "closed", public_note="Fixed")

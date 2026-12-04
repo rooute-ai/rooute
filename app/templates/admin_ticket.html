@@ -29,7 +29,7 @@
   </div>
   {% endif %}
   <p class="caption" style="margin-top:18px">{{ t.category.name if t.category else 'Category: being identified' }} · {{ t.reports|length }} report{{ '' if t.reports|length == 1 else 's' }}</p>
-  <p style="margin-top:20px"><span class="chip chip-{{ t.status }}">{{ {'looking_for_owner': 'Looking for an owner', 'with_department': 'With department', 'closed': 'Closed'}[t.status] }}</span>
+  <p style="margin-top:20px"><span class="chip chip-{{ t.status }}">{{ {'looking_for_owner': ('Assigned to a team' if t.department_name else 'Looking for an owner'), 'with_department': 'With department', 'closed': 'Closed'}[t.status] }}</span>
     {% if t.department_name %}<span class="caption" style="margin-left:12px">{{ t.department_name }}</span>{% endif %}
     {% if not t.live and t.latest != 'closed' %}<span class="caption" style="margin-left:12px">Merged into another problem</span>{% endif %}
   </p>
@@ -72,7 +72,7 @@
           <span class="caption">{{ e['created_at'][:16].replace('T', ' ') }} · {{ e['actor_type'] }}{% if e['department_name'] %} · {{ e['department_name'] }}{% endif %}</span>
         </div>
         {% if e['public_note'] %}<p class="public">{{ e['public_note'] }} <span class="tag">public</span></p>{% endif %}
-        {% if e['internal_note'] %}<p class="internal">{{ e['internal_note'] }} <span class="tag">internal</span></p>{% endif %}
+        {% if e['internal_note'] %}<ul class="internal note-lines">{% for label, text in e['internal_note']|note_lines %}<li>{% if label %}<span class="caption">{{ label }}</span> {% endif %}{{ text }}</li>{% endfor %}<li><span class="tag">internal</span></li></ul>{% endif %}
         {% if e['suggested_next_text'] %}<p class="internal">Try next: {{ e['suggested_next_text'] }} <span class="tag">internal</span></p>{% endif %}
       </li>
       {% endfor %}
