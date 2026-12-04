@@ -537,3 +537,14 @@ table.queue .mono { font-family: var(--mono); }
 .mic-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal-bottom); }
 .mic-btn.is-listening { background: var(--ink); color: var(--paper); }
 .mic-btn.is-listening .mic-dot { background: var(--paper); }
+
+/* ---------- Ticket page: the problem and its place come first ---------- */
+.lead-note { font-family: var(--display); font-weight: 800; font-stretch: 75%; text-transform: none;
+  font-size: clamp(40px, 7vw, 76px); line-height: .95; letter-spacing: -.01em; margin: 14px 0 0;
+  overflow-wrap: anywhere; }
+.place { margin: 0 0 40px; border-bottom: 1px solid var(--ink); padding-bottom: 24px; }
+.ticket-map { height: 300px; width: 100%; max-width: 100%; }
+.place .map-wrap { max-width: 100%; }
+.place-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.place-coords { font-family: var(--mono); font-size: 20px; letter-spacing: .02em; }
+.place-line a { color: var(--ink); }
