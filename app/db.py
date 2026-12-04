@@ -219,10 +219,34 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+# Columns the AI worker added after the first schema. Additive and idempotent (checked against the live table).
+ADDED_COLUMNS = {
+    "reports": {
+        "ai_vision": "TEXT",       # JSON: photo kind, real_problem, severity (describe stage)
+        "image_sha256": "TEXT",    # duplicate-photo check (gate stage)
+        "verdict": "TEXT",         # ok | suspect | spam (gate stage)
+        "verdict_detail": "TEXT",  # JSON: reasons and scores
+    },
+}
+
+
+def ensure_columns(conn: sqlite3.Connection) -> None:
+    for table, columns in ADDED_COLUMNS.items():
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns.items():
+            if name not in have:
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError:  # the web app and the worker may start at the same moment
+                    if name not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                        raise
+
+
 def init_db(db_path: Path) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
+        ensure_columns(conn)
         conn.executescript(PROBLEM_QUEUE_VIEW)
         conn.commit()
     finally:
