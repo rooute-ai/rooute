@@ -111,12 +111,15 @@
 
   /* ---- Submit gating ---- */
   function refresh() {
-    submitBtn.disabled = !(hasPhoto && hasLocation);
-    if (!hasPhoto && !hasLocation) submitLabel.textContent = "Add a photo and a location to send";
-    else if (!hasPhoto) submitLabel.textContent = "Add a photo to send";
+    var hasNotes = !!(form.elements.notes && form.elements.notes.value.trim());
+    submitBtn.disabled = !((hasPhoto || hasNotes) && hasLocation);
+    if (!hasPhoto && !hasNotes && !hasLocation) submitLabel.textContent = "Add a photo or a description, and a location";
+    else if (!hasPhoto && !hasNotes) submitLabel.textContent = "Add a photo or describe the problem";
     else if (!hasLocation) submitLabel.textContent = "Set the location to send";
     else submitLabel.textContent = "Send report";
   }
+
+  if (form.elements.notes) form.elements.notes.addEventListener("input", refresh);
 
   form.addEventListener("submit", function () {
     submitBtn.disabled = true;

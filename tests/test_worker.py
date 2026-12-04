@@ -77,9 +77,9 @@ def env_factory(tmp_path):
     return make
 
 
-def new_report(conn, notes="pothole on Main St", citizen=None):
+def new_report(conn, notes="pothole on Main St", citizen=None, image="photo.jpg"):
     citizen = repo.ensure_citizen(conn, citizen)
-    rid = repo.create_report(conn, citizen, "photo.jpg", 50.0, 14.4, 10.0, notes)
+    rid = repo.create_report(conn, citizen, image, 50.0, 14.4, 10.0, notes)
     conn.commit()
     return rid
 
@@ -124,6 +124,18 @@ def test_init_db_adds_worker_columns_idempotently(tmp_path):
 
 def vis(kind="road_damage", kp=0.9, rp=0.95):
     return {"kind": kind, "kind_p": kp, "real_problem": rp, "severity": "Annoying"}
+
+
+@pytest.mark.parametrize("text, verdict, reason", [
+    (0.9, "ok", None),                    # a notes-only report with a clear problem passes
+    (0.35, "suspect", "notes_uncertain"),
+    (0.05, "spam", "notes_not_problem"),
+])
+def test_gate_combine_without_photo(text, verdict, reason):
+    v = gate.combine(None, text, ([], []), photo=False)
+    assert v["verdict"] == verdict and ("no_vision" not in v["reasons"])
+    if reason:
+        assert reason in v["reasons"]
 
 
 @pytest.mark.parametrize("vision, text, cheap, verdict, reason", [
@@ -185,6 +197,15 @@ def test_describe_happy_path(conn, env_factory):
     assert "person_selfie" in questions["kind"]["criteria"]
 
 
+def test_report_without_photo_skips_the_phone_and_reaches_the_gate(conn, env_factory):
+    rid = new_report(conn, image="")
+    phone = FakePhone(systemone=lambda *a: pytest.fail("no photo, so no vision call"))
+    stage_describe(conn, job_of(conn, "describe"), env_factory(phone))
+    stage_gate_job = job_of(conn, "triage", rid)
+    assert stage_gate_job is not None and phone.calls == []
+    assert conn.execute("SELECT ai_vision FROM reports WHERE id = ?", (rid,)).fetchone()[0] is None
+
+
 def test_describe_retries_then_falls_back(conn, env_factory):
     rid = new_report(conn)
     env = env_factory(FakePhone(systemone=down))
@@ -230,6 +251,14 @@ def test_gate_spam_is_hidden_not_deleted(conn, env_factory):
     assert "spam" in conn.execute("SELECT public_note FROM problem_events WHERE action = 'closed'").fetchone()[0].lower()
     assert conn.execute("SELECT COUNT(*) FROM reports WHERE id = ?", (rid,)).fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 0  # gone from the queue
+
+
+def test_gate_report_without_photo_is_judged_on_notes(conn, env_factory):
+    rid = new_report(conn, image="")
+    v = run_gate(conn, env_factory, rid, FakePhone(systemone=lambda *a: {"real_text": {"noul": 0.9}}))
+    assert v["verdict"] == "ok" and "no_vision" not in v["reasons"]
+    assert job_of(conn, "summarize", rid) is not None
+    assert conn.execute("SELECT image_sha256 FROM reports WHERE id = ?", (rid,)).fetchone()[0] is None
 
 
 def test_gate_photo_only_skips_text_call(conn, env_factory):
