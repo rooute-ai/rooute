@@ -39,10 +39,18 @@ def test_report_appears_on_my_page_for_same_device(client):
     assert r.headers["location"] in page.text or r.headers["location"].split("/r/")[1] in page.text
 
 
-def test_missing_photo_is_rejected(client):
-    r = client.post("/report", data=VALID_FORM, files={"photo": ("", b"", "application/octet-stream")})
+def test_report_without_photo_needs_notes(client):
+    r = client.post("/report", data={**VALID_FORM, "notes": ""}, files={"photo": ("", b"", "application/octet-stream")})
     assert r.status_code == 400
-    assert "Please add a photo" in r.text
+    assert "photo or describe the problem" in r.text
+
+
+def test_report_without_photo_is_accepted_with_notes(client):
+    r = client.post("/report", data=VALID_FORM, files={"photo": ("", b"", "application/octet-stream")},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"])
+    assert page.status_code == 200 and "Pothole" in page.text
 
 
 def test_missing_location_is_rejected(client):

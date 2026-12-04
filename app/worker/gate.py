@@ -51,12 +51,15 @@ def cheap_checks(recent_count: int, dup_same_citizen: bool, dup_other_citizen: b
     return spam, suspect
 
 
-def combine(vision: dict | None, text_score: float | None, cheap: tuple[list, list] = ([], [])) -> dict:
-    """Pure. vision = ai_vision dict or None; text_score = float or None (no notes / unavailable)."""
+def combine(vision: dict | None, text_score: float | None, cheap: tuple[list, list] = ([], []), photo: bool = True) -> dict:
+    """Pure. vision = ai_vision dict or None; text_score = float or None (no notes / unavailable).
+    photo=False: the report has no photo, so it is judged on its notes alone."""
     spam, suspect = list(cheap[0]), list(cheap[1])
     scores: dict = {"text_real": text_score}
     photo_ok = False
-    if vision:
+    if not photo:
+        pass
+    elif vision:
         rp, kind, kp = vision["real_problem"], vision["kind"], vision["kind_p"]
         scores.update(real_problem=rp, kind=kind, kind_p=kp)
         if rp < REJECT_REAL:
@@ -88,7 +91,7 @@ def _sha256(path) -> str | None:
 def stage_gate(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> dict:
     rid = job["report_id"]
     rep = conn.execute("SELECT * FROM reports WHERE id = ?", (rid,)).fetchone()
-    sha = rep["image_sha256"] or _sha256(env.images_dir / rep["image_path"])
+    sha = rep["image_sha256"] or (_sha256(env.images_dir / rep["image_path"]) if rep["image_path"] else None)
     if sha and not rep["image_sha256"]:
         conn.execute("UPDATE reports SET image_sha256 = ? WHERE id = ?", (sha, rid))
     created = datetime.fromisoformat(rep["created_at"].replace("Z", "+00:00"))
@@ -113,7 +116,7 @@ def stage_gate(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> dict:
     spam, suspect = cheap_checks(recent, same, other)
     if unavailable:
         suspect.append("gate_unavailable")
-    v = combine(vision, text, (spam, suspect))
+    v = combine(vision, text, (spam, suspect), photo=bool(rep["image_path"]))
     conn.execute("UPDATE reports SET verdict = ?, verdict_detail = ? WHERE id = ?",
                  (v["verdict"], json.dumps(v), rid))
     if v["verdict"] == "spam":

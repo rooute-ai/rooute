@@ -90,14 +90,11 @@ async def submit_report(
     if not verify_turnstile(cfg, cf_turnstile_response, client_ip):
         errors.append("The security check failed. Please try again.")
 
+    notes = notes.strip()[:1000]
     raw = b""
-    if photo is None or not photo.filename:
-        errors.append("Please add a photo of the problem.")
-    else:
+    if photo is not None and photo.filename:
         raw = await photo.read(cfg.max_upload_bytes + 1)
-        if not raw:
-            errors.append("Please add a photo of the problem.")
-        elif len(raw) > cfg.max_upload_bytes:
+        if len(raw) > cfg.max_upload_bytes:
             errors.append("The photo is too large (15 MB max).")
 
     lat_f = lng_f = float("nan")
@@ -117,10 +114,11 @@ async def submit_report(
     if accuracy_f is not None and accuracy_f > cfg.max_location_accuracy_m:
         errors.append("Your location is too imprecise. Move somewhere open and try again.")
 
-    notes = notes.strip()[:1000]
+    if not raw and not notes:
+        errors.append("Please add a photo or describe the problem in words.")
 
-    image_name = ""
-    if not errors:
+    image_name = ""  # '' = no photo; every page and stage treats it as absent
+    if not errors and raw:
         try:
             image_name = save_report_image(raw, cfg.images_dir)
         except InvalidImage as exc:

@@ -76,6 +76,9 @@ def describe_photo(conn: sqlite3.Connection, env: Env, image_path: str) -> dict:
 
 def stage_describe(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> None:
     rep = conn.execute("SELECT id, image_path FROM reports WHERE id = ?", (job["report_id"],)).fetchone()
+    if not rep["image_path"]:  # a report without a photo goes straight to the gate on its notes
+        enqueue(conn, job, GATE_KIND)
+        return
     try:
         vision = describe_photo(conn, env, rep["image_path"])
         conn.execute("UPDATE reports SET ai_vision = ? WHERE id = ?", (json.dumps(vision), rep["id"]))
