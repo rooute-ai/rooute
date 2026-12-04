@@ -347,10 +347,11 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
         "LEFT JOIN departments d ON d.id = q.department_id "
         "LEFT JOIN categories c ON c.id = q.category_id"
     ).fetchall()
+    hidden = spam_group_ids(conn)
     suspect = suspect_group_ids(conn)
     items = []
     for r in rows:
-        if r["problem_group_id"] in suspect:
+        if r["problem_group_id"] in hidden:
             continue
         effort = r["g_effort"] or r["default_effort"] or 1
         cost = r["g_cost"] or r["default_cost"] or 1
@@ -358,7 +359,7 @@ def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_i
         if pain_sum is None:
             pain_sum = (r["default_pain"] or 1) * r["reports"]
         item = dict(r)
-        item.update(effort=effort, cost=cost, pain_sum=pain_sum,
+        item.update(needs_look=r["problem_group_id"] in suspect, effort=effort, cost=cost, pain_sum=pain_sum,
                     score=round(pain_sum / (effort + cost), 2),
                     unassigned_reason=unassigned_reason(conn, r["problem_group_id"]) if r["department_id"] is None else None)
         items.append(item)
@@ -571,11 +572,18 @@ def has_verdict(conn: sqlite3.Connection) -> bool:
     return {"verdict", "verdict_detail"} <= cols
 
 
+def spam_group_ids(conn: sqlite3.Connection) -> set[str]:
+    """Groups closed by the gate as low priority: hidden from the main queue (suspect ones stay visible)."""
+    if not has_verdict(conn):
+        return set()
+    return {r[0] for r in conn.execute("SELECT problem_group_id FROM reports WHERE verdict = 'spam'").fetchall()}
+
+
 def suspect_group_ids(conn: sqlite3.Connection) -> set[str]:
     if not has_verdict(conn):
         return set()
     return {r[0] for r in conn.execute(
-        "SELECT problem_group_id FROM reports WHERE verdict IN ('suspect', 'spam')").fetchall()}
+        "SELECT problem_group_id FROM reports WHERE verdict = 'suspect'").fetchall()}
 
 
 def review_reports(conn: sqlite3.Connection) -> list[sqlite3.Row] | None:
