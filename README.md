@@ -71,9 +71,43 @@ Reporters can follow the journey of their problem, which builds trust:
 
 Once with its department, the citizen also sees prioritisation context, e.g. "20 other people reported this; it is number 7 on the department's priority list".
 
+## MVP scope (2-hour hackathon)
+
+Bare-bones MVP: **mega simple everything, but very strong on visuals**. It has to feel great to use.
+
+### Components
+
+- **QR code** that opens a **progressive web app (PWA)** where a citizen enters a problem (image, location, optional notes).
+- **Citizen identity**: no sign-in, no email (too much complexity for now).
+  - A **CAPTCHA** on submission for basic spam protection.
+  - On first use the app generates a **unique ID** and keeps it in persistent browser storage / cookies, so the person can come back and see their reports.
+  - Each report gets a **unique link** (bookmarkable) showing the problem and its progress. Anyone with the link sees the journey.
+  - IP address is not usable as identity (mobile connections change IP). Phone fingerprinting was floated for spam resistance but is not decided.
+- **AI triage** using the System 1 model (see Routing pipeline) to categorise, aggregate and route.
+- **Data model** for reports, aggregated problems, departments/owners, routing history and the problem-to-owner knowledge base (to be designed).
+- **Admin interface** for onboarding departments and for the human router.
+
+### Deployment: almost out-of-the-box
+
+A municipality should be able to adopt this by downloading the repo and running one command.
+
+- **Dockerised**, deployed with Docker (compose), with an out-of-the-box **Cloudflare tunnel** for public access, so no networking setup is needed.
+- On first start it prints/shows:
+  1. the **data-entry QR code** for citizens,
+  2. the **admin link**,
+  3. the **admin password**.
+- All data lives in a **Docker named volume**.
+
+### Not in the MVP
+
+- Email notifications (planned for later, together with a proper sign-in).
+- Real accounts / email verification.
+
 ## Open questions
 
 - What to do with reports on private property (discard, notify, or something else).
 - Which model to use for System 1 routing.
 - Onboarding flow for capturing the organisational structure (who to ask, how to model departments across municipal, state and private levels).
 - Tech stack (not chosen yet).
+- Database choice (must work out of the box inside the Docker volume).
+- Whether to fingerprint devices for spam resistance beyond CAPTCHA.
