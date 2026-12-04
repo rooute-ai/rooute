@@ -111,6 +111,10 @@ def test_candidates_rank_by_embedding_then_oldest(staff):
 # ---------- spam review ----------
 
 def test_review_tab_degrades_without_columns(staff):
+    conn = db_for(staff)  # the AI worker adds these columns at startup; simulate a DB that never had them
+    conn.execute("ALTER TABLE reports DROP COLUMN verdict")
+    conn.execute("ALTER TABLE reports DROP COLUMN verdict_detail")
+    conn.commit()
     r = staff.get("/admin/review")
     assert r.status_code == 200 and "not available" in r.text
     submit(staff)
@@ -119,10 +123,7 @@ def test_review_tab_degrades_without_columns(staff):
 
 
 def test_review_tab_with_columns(staff):
-    conn = db_for(staff)
-    conn.execute("ALTER TABLE reports ADD COLUMN verdict TEXT")
-    conn.execute("ALTER TABLE reports ADD COLUMN verdict_detail TEXT")
-    conn.commit()
+    conn = db_for(staff)  # verdict columns already exist (added by the AI worker's ensure_columns)
     submit(staff, notes="spam?")
     rid = conn.execute("SELECT id FROM reports").fetchone()[0]
     conn.execute("UPDATE reports SET verdict = 'suspect', verdict_detail = 'looks fake'")
