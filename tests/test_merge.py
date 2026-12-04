@@ -1,6 +1,8 @@
 import json
 import struct
 
+import pytest
+
 from app import repo
 from tests.test_dashboard import db_for, event, staff, submit  # noqa: F401 (staff fixture)
 
@@ -144,3 +146,72 @@ def test_review_tab_with_columns(staff):
 
 def test_review_needs_sign_in(client):
     assert 'type="password"' in client.get("/admin/review").text
+
+
+# ---------- low priority wording and appeal ----------
+
+def gated(client, legacy=False):
+    submit(client, notes="junk")
+    conn = db_for(client)
+    rid, gid = conn.execute("SELECT id, problem_group_id FROM reports").fetchone()
+    note = "Closed as spam: this report did not show a real problem for the municipality." if legacy \
+        else repo.LOW_PRIORITY_NOTE
+    conn.execute("UPDATE reports SET verdict = 'spam'")
+    conn.execute(
+        "INSERT INTO problem_events (problem_group_id, action, resolution, actor_type, public_note, internal_note) "
+        "VALUES (?, 'closed', 'not_found', 'ai', ?, '{\"source\":\"gate\"}')", (gid, note))
+    conn.commit()
+    return conn, rid, gid
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_citizen_never_reads_spam(staff, legacy):
+    conn, rid, _ = gated(staff, legacy)
+    for text in (staff.get(f"/r/{rid}").text, staff.get(f"/r/{rid}.json").text):
+        assert "spam" not in text.lower()
+        assert "low priority" in text.lower()
+    assert "Appeal" in staff.get(f"/r/{rid}").text
+
+
+def test_appeal_happy_path_queue_review_and_decisions(staff):
+    conn, rid, gid = gated(staff)
+    assert repo.queue_rows(conn) == []
+    jobs = conn.execute("SELECT COUNT(*) FROM ai_jobs").fetchone()[0]
+    r = staff.post(f"/r/{rid}/appeal", data={"reason": "it is a real pothole"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert conn.execute("SELECT COUNT(*) FROM ai_jobs").fetchone()[0] == jobs  # nothing can re-close it
+    assert conn.execute("SELECT verdict FROM reports").fetchone()[0] == "suspect"
+    assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 1  # re-entered; staff see it in review
+    d = staff.get(f"/r/{rid}.json").json()
+    assert d["status_label"] == "Appeal under review" and d["appealable"] is False
+    assert "Appeal received" in d["journey"][-1]["text"]
+    page = staff.get("/admin/review").text
+    assert "appealed" in page and "it is a real pothole" in page
+    staff.post(f"/admin/review/{rid}/spam", follow_redirects=False)  # staff keeps it low priority
+    assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 0
+    assert staff.post(f"/r/{rid}/appeal").status_code == 409
+    assert "spam" not in staff.get(f"/r/{rid}.json").text.lower()
+
+
+def test_appeal_accepted_by_release(staff):
+    conn, rid, gid = gated(staff)
+    staff.post(f"/r/{rid}/appeal")
+    jobs = conn.execute("SELECT COUNT(*) FROM ai_jobs WHERE kind = 'summarize'").fetchone()[0]
+    staff.post(f"/admin/review/{rid}/release", follow_redirects=False)
+    assert conn.execute("SELECT COUNT(*) FROM ai_jobs WHERE kind = 'summarize'").fetchone()[0] == jobs + 1
+    assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 1
+    assert len(repo.queue_rows(conn)) == 1  # released: visible in the staff queue again
+
+
+def test_double_appeal_rejected(staff):
+    conn, rid, gid = gated(staff)
+    assert staff.post(f"/r/{rid}/appeal", follow_redirects=False).status_code == 303
+    assert staff.post(f"/r/{rid}/appeal").status_code == 409
+    assert conn.execute("SELECT COUNT(*) FROM problem_events WHERE action = 'reopened'").fetchone()[0] == 1
+
+
+def test_appeal_on_normal_report_rejected(staff):
+    submit(staff, notes="fine")
+    rid = db_for(staff).execute("SELECT id FROM reports").fetchone()[0]
+    assert staff.post(f"/r/{rid}/appeal").status_code == 409
+    assert staff.post(f"/r/{ZERO}/appeal").status_code == 404

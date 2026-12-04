@@ -248,7 +248,7 @@ def test_gate_spam_is_hidden_not_deleted(conn, env_factory):
     gid = conn.execute("SELECT problem_group_id FROM reports WHERE id = ?", (rid,)).fetchone()[0]
     assert actions(conn, gid) == ["created", "closed"]
     assert conn.execute("SELECT resolution FROM problem_events WHERE action = 'closed'").fetchone()[0] == "not_found"
-    assert "spam" in conn.execute("SELECT public_note FROM problem_events WHERE action = 'closed'").fetchone()[0].lower()
+    assert "low priority" in conn.execute("SELECT public_note FROM problem_events WHERE action = 'closed'").fetchone()[0]
     assert conn.execute("SELECT COUNT(*) FROM reports WHERE id = ?", (rid,)).fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM problem_queue").fetchone()[0] == 0  # gone from the queue
 

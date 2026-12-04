@@ -164,6 +164,20 @@ def tracker(request: Request, report_id: str, conn: DB) -> Response:
                   public_url=f"/r/{report_id}")
 
 
+@app.post("/r/{report_id}/appeal", include_in_schema=False)
+def appeal(report_id: str, conn: DB, reason: Annotated[str, Form()] = "") -> Response:
+    """Appeal a gate-closed report. Capability is the link, like the tracker page itself."""
+    if not UUID_RE.fullmatch(report_id):
+        raise HTTPException(404)
+    err = repo.appeal(conn, report_id, reason.strip()[:500])
+    if err == "not_found":
+        raise HTTPException(404)
+    if err:
+        return Response(err, status_code=409, media_type="text/plain")
+    conn.commit()
+    return RedirectResponse(f"/r/{report_id}", status_code=303)
+
+
 @app.get("/my", response_class=HTMLResponse)
 def my_reports(request: Request, conn: DB, rouute_citizen: Citizen = None) -> HTMLResponse:
     rows = []

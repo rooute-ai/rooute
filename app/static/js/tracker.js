@@ -18,6 +18,8 @@
       return "The responsible department has this problem" +
         (d.plan_due_at ? " and expects to fix it by " + d.plan_due_at : " and will solve it as soon as possible") + ".";
     }
+    if (d.low_priority) return "It is not being worked on right now.";
+    if (d.status_label === "Appeal under review") return "Your appeal was received. A person will review this report.";
     if (d.status === "closed") return "This problem has been closed.";
     return "We are finding the department that can solve this. Your report stays on file until it reaches them.";
   }
@@ -54,6 +56,8 @@
   function render(d) {
     setText($("status-label"), d.status_label);
     $("status-dot").classList.toggle("off", d.status === "closed");
+    var ap = $("appeal");
+    if (ap) ap.hidden = !d.appealable;
     setText($("lede").querySelector("p"), ledeText(d));
     var count = $("count");
     count.hidden = d.report_count <= 1;
