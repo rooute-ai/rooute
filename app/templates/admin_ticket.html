@@ -49,7 +49,7 @@
 
   <aside class="ticket-side">
     <dl class="meta">
-      <div><dt class="caption">Department</dt><dd>{{ t.department_name or 'Unsorted' }}</dd></div>
+      <div><dt class="caption">Department</dt><dd>{{ t.department_name or 'Unassigned' }}</dd></div>
       <div><dt class="caption">Effort · cost</dt><dd>{{ g['effort'] or '—' }} · {{ g['cost'] or '—' }}</dd></div>
       <div><dt class="caption">Pain (default)</dt><dd>{{ t.category.default_pain if t.category else '—' }}</dd></div>
       <div><dt class="caption">Plan due</dt><dd>{{ g['plan_due_at'] or '—' }}</dd></div>
