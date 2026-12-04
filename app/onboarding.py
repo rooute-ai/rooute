@@ -76,6 +76,23 @@ def departments_form(request: Request, conn: DB, rouute_admin: Token = None) -> 
                                                  "description": ""})
 
 
+def _department_values(name, contact_email, contact_phone, description) -> dict[str, str]:
+    return {"name": _clean(name, 80), "contact_email": _clean(contact_email, 200),
+            "contact_phone": _clean(contact_phone, 40), "description": _clean(description, 1000)}
+
+
+def _department_errors(values: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    if not values["name"]:
+        errors.append("Give the department a name.")
+    if not values["contact_email"] and not values["contact_phone"]:
+        errors.append("Add a shared inbox or a shared phone line, so reports can reach the team.")
+    if len(values["description"]) < MIN_DESCRIPTION:
+        errors.append(f"Describe what the department handles in at least {MIN_DESCRIPTION} characters. "
+                      "Rouute uses this description to route problems.")
+    return errors
+
+
 @router.post("/departments")
 def departments_add(request: Request, conn: DB, rouute_admin: Token = None,
                     name: Annotated[str, Form()] = "",
@@ -84,26 +101,56 @@ def departments_add(request: Request, conn: DB, rouute_admin: Token = None,
                     description: Annotated[str, Form()] = "") -> Response:
     if (guard := _guard(conn, rouute_admin)) is not None:
         return guard
-    name = _clean(name, 80)
-    contact_email = _clean(contact_email, 200)
-    contact_phone = _clean(contact_phone, 40)
-    description = _clean(description, 1000)
-    values = {"name": name, "contact_email": contact_email, "contact_phone": contact_phone,
-              "description": description}
-    errors: list[str] = []
-    if not name:
-        errors.append("Give the department a name.")
-    if not contact_email and not contact_phone:
-        errors.append("Add a shared inbox or a shared phone line, so reports can reach the team.")
-    if len(description) < MIN_DESCRIPTION:
-        errors.append(f"Describe what the department handles in at least {MIN_DESCRIPTION} characters. "
-                      "Rouute uses this description to route problems.")
+    values = _department_values(name, contact_email, contact_phone, description)
+    errors = _department_errors(values)
     if errors:
         return _departments_page(request, conn, errors, values, status_code=400)
     with transaction(request.app.state.settings.db_path) as tx:
         tx.execute("INSERT INTO departments (id, name, contact_email, contact_phone, description) "
                    "VALUES (?, ?, ?, ?, ?)",
-                   (str(uuid.uuid4()), name, contact_email or None, contact_phone or None, description))
+                   (str(uuid.uuid4()), values["name"], values["contact_email"] or None,
+                    values["contact_phone"] or None, values["description"]))
+    return RedirectResponse("/admin/setup/departments", status_code=303)
+
+
+def _department_or_none(conn: sqlite3.Connection, dept_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
+
+
+@router.get("/departments/{dept_id}/edit")
+def department_edit_form(dept_id: str, request: Request, conn: DB, rouute_admin: Token = None) -> Response:
+    if (guard := _guard(conn, rouute_admin)) is not None:
+        return guard
+    dept = _department_or_none(conn, dept_id)
+    if dept is None:
+        return Response("Not found", status_code=404)
+    values = {"name": dept["name"], "contact_email": dept["contact_email"] or "",
+              "contact_phone": dept["contact_phone"] or "", "description": dept["description"]}
+    return render(request, "setup_department_edit.html", page="admin", steps=_steps(conn, "departments"),
+                  dept_id=dept_id, values=values, errors=[], min_description=MIN_DESCRIPTION)
+
+
+@router.post("/departments/{dept_id}/edit")
+def department_edit_save(dept_id: str, request: Request, conn: DB, rouute_admin: Token = None,
+                         name: Annotated[str, Form()] = "",
+                         contact_email: Annotated[str, Form()] = "",
+                         contact_phone: Annotated[str, Form()] = "",
+                         description: Annotated[str, Form()] = "") -> Response:
+    if (guard := _guard(conn, rouute_admin)) is not None:
+        return guard
+    if _department_or_none(conn, dept_id) is None:
+        return Response("Not found", status_code=404)
+    values = _department_values(name, contact_email, contact_phone, description)
+    errors = _department_errors(values)
+    if errors:
+        return render(request, "setup_department_edit.html", status_code=400, page="admin",
+                      steps=_steps(conn, "departments"), dept_id=dept_id, values=values, errors=errors,
+                      min_description=MIN_DESCRIPTION)
+    with transaction(request.app.state.settings.db_path) as tx:
+        tx.execute("UPDATE departments SET name = ?, contact_email = ?, contact_phone = ?, description = ? "
+                   "WHERE id = ?",
+                   (values["name"], values["contact_email"] or None, values["contact_phone"] or None,
+                    values["description"], dept_id))
     return RedirectResponse("/admin/setup/departments", status_code=303)
 
 

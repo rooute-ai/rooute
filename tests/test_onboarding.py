@@ -83,3 +83,19 @@ def test_deleting_a_department(client):
     dept_id = re.search(r'/admin/setup/departments/([0-9a-f-]+)/delete', dept_list).group(1)
     assert client.post(f"/admin/setup/departments/{dept_id}/delete", follow_redirects=False).status_code == 303
     assert "Temp" not in client.get("/admin/setup/departments").text
+
+
+def test_edit_department(client):
+    login(client)
+    add_department(client, "Lighting", "light@city.example")
+    import re
+    dept_id = re.search(r'/admin/setup/departments/([0-9a-f-]+)/edit', client.get("/admin/setup/departments").text).group(1)
+    assert client.get(f"/admin/setup/departments/{dept_id}/edit").status_code == 200
+    bad = client.post(f"/admin/setup/departments/{dept_id}/edit",
+                      data={"name": "Lighting", "contact_email": "", "contact_phone": "", "description": DESC})
+    assert bad.status_code == 400 and "shared inbox" in bad.text
+    ok = client.post(f"/admin/setup/departments/{dept_id}/edit",
+                     data={"name": "Public lighting", "contact_email": "light@city.example",
+                           "contact_phone": "", "description": DESC}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert "Public lighting" in client.get("/admin/setup/departments").text

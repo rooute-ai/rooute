@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Setup · edit department{% endblock %}
+{% block content %}
+<section class="setup-head rise">
+  <p class="caption">Setup · 01 · edit</p>
+  <h1 class="h1" style="margin-top:12px">Edit <span class="signal">department</span></h1>
+</section>
+{% include "_stepper.html" %}
+
+{% if errors %}
+<div class="errors" role="alert">{% for e in errors %}<p>— {{ e }}</p>{% endfor %}</div>
+{% endif %}
+
+<form method="post" action="/admin/setup/departments/{{ dept_id }}/edit" class="setup-form">
+  <label class="field-block">
+    <span class="caption">Name</span>
+    <input type="text" name="name" value="{{ values.name }}" maxlength="80" required>
+  </label>
+  <label class="field-block">
+    <span class="caption">Shared inbox</span>
+    <input type="text" name="contact_email" value="{{ values.contact_email }}" maxlength="200">
+  </label>
+  <label class="field-block">
+    <span class="caption">Shared phone line</span>
+    <input type="text" name="contact_phone" value="{{ values.contact_phone }}" maxlength="40">
+  </label>
+  <label class="field-block">
+    <span class="caption">What this department handles ({{ min_description }}+ characters)</span>
+    <textarea name="description" rows="4" maxlength="1000" required>{{ values.description }}</textarea>
+  </label>
+  <div class="form-actions">
+    <button class="btn" type="submit">Save <span class="arrow">→</span></button>
+    <a class="btn ghost" href="/admin/setup/departments" style="width:auto">Cancel</a>
+  </div>
+</form>
+{% endblock %}
