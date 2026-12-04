@@ -114,7 +114,7 @@ def create_report():
             (group_id, "created", "citizen", "Report received.", ts),
         )
         conn.execute("INSERT INTO ai_job (id, report_id, problem_group_id, kind, status, created_at) VALUES (?,?,?,?,?,?)",
-                     (str(uuid.uuid4()), report_id, group_id, "summarize", "queued", ts))
+                     (str(uuid.uuid4()), report_id, group_id, "describe", "queued", ts))
     return jsonify(id=report_id, url=f"/r/{report_id}")
 
 

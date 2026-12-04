@@ -1,11 +1,13 @@
 """AI worker: summary on the phone NPU (LFM3 via the MartiNPU proxy), embedding + triage in this stack (phone)."""
-import array, json, math, os, sqlite3, time, urllib.request, uuid
+import array, base64, io, json, math, os, sqlite3, time, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
 
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "rouute.db")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "embeddinggemma-300m")
 PROXY = os.environ.get("MARTINPU_URL", "").rstrip("/")
 KEY = os.environ.get("MARTINPU_KEY", "")
+VISION_MODEL = os.environ.get("VISION_MODEL", "d1-3b")
+IMAGE_DIR = os.path.join(os.environ.get("DATA_DIR", "/data"), "images")
 SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "lfm3-1.7b")
 PROMPT = ("Turn a citizen problem report into JSON with keys object, problem, severity, setting. All values are short "
           "English strings (max 8 words), translated from the report. object: the broken or affected thing. problem: "
@@ -84,16 +86,69 @@ def embed_categories(db):
     db.commit()
 
 
-def stage_summarize(db, job):
-    rep = db.execute("SELECT id, notes FROM report WHERE id = ?", (job["report_id"],)).fetchone()
-    if not rep["notes"]:  # photo-only: nothing to summarise or embed until a vision step exists
-        return
+# Photo -> structured fields, so every later step is text-only. d1-3b answers typed questions (no free text).
+EXTRA_KINDS = {"person_selfie": "portrait or selfie of a person", "meme_or_screenshot": "meme, text image or phone screenshot",
+               "other": "anything else"}
+SEVERITY = ["Cosmetic", "Annoying", "Needs fixing soon", "Dangerous now"]
+
+
+def photo_b64(report_id):
+    from PIL import Image  # phone photos overflow the 4096 ctx unless downscaled to ~640 px
+    im = Image.open(os.path.join(IMAGE_DIR, f"{report_id}.jpg")).convert("RGB")
+    im.thumbnail((640, 640)); buf = io.BytesIO(); im.save(buf, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def describe_photo(db, report_id):
+    kinds = {}
+    for r in db.execute("SELECT domain, group_concat(name, ', ') AS names FROM (SELECT domain, name FROM category) GROUP BY domain"):
+        kinds[r["domain"]] = r["names"][:120]
+    r = post(f"{PROXY}/systemone", {"model": VISION_MODEL, "state": "Citizen report photo.", "images": [photo_b64(report_id)],
+             "questions": {"kind": {"type": "choice", "instructions": "What does the photo show?", "criteria": {**kinds, **EXTRA_KINDS}},
+                           "real_problem": {"type": "noul", "instructions": "Does the photo show a real physical municipal problem rather than a selfie, meme, screenshot or unrelated image?"},
+                           "severity": {"type": "score", "instructions": "How severe is the problem shown?", "criteria": SEVERITY}}},
+            {"Authorization": f"Bearer {KEY}"}, timeout=180)["answers"]
+    return {"kind": r["kind"]["choice"], "kind_p": round(max(r["kind"]["probabilities"].values()), 3),
+            "real_problem": round(r["real_problem"]["noul"], 3), "severity": r["severity"].get("score", r["severity"])}
+
+
+def vision_line(v):
+    return f"photo shows {v['kind']}; real problem {v['real_problem']:.2f}; severity {v['severity']}"
+
+
+def stage_describe(db, job):
+    v = None
     try:
-        db.execute("UPDATE report SET ai_summary = ? WHERE id = ?", (json.dumps(summarize(rep["notes"])), rep["id"]))
-    except Exception as e:  # shortcut: fall back to raw notes so the embed stage still runs
-        print("summary failed:", e, flush=True)
+        v = describe_photo(db, job["report_id"])
+        db.execute("UPDATE report SET ai_vision = ? WHERE id = ?", (json.dumps(v), job["report_id"]))
+    except Exception as e:  # last attempt: carry on without vision so notes-only reports still flow
+        if job["attempts"] + 1 < 5:
+            raise
+        print("vision failed, continuing without it:", e, flush=True)
+    enqueue(db, job, "summarize")
+
+
+def enqueue(db, job, kind):
     db.execute("INSERT INTO ai_job (id, report_id, problem_group_id, kind, status, created_at) VALUES (?,?,?,?,?,?)",
-               (str(uuid.uuid4()), rep["id"], job["problem_group_id"], "embed", "queued", now()))
+               (str(uuid.uuid4()), job["report_id"], job["problem_group_id"], kind, "queued", now()))
+
+
+def stage_summarize(db, job):
+    rep = db.execute("SELECT id, notes, ai_vision FROM report WHERE id = ?", (job["report_id"],)).fetchone()
+    vis = json.loads(rep["ai_vision"]) if rep["ai_vision"] else None
+    if rep["notes"]:
+        try:  # notes plus the photo fields, so the text model sees both
+            text = rep["notes"] + (f"\n[{vision_line(vis)}]" if vis else "")
+            db.execute("UPDATE report SET ai_summary = ? WHERE id = ?", (json.dumps(summarize(text)), rep["id"]))
+        except Exception as e:  # shortcut: fall back to raw notes so the embed stage still runs
+            print("summary failed:", e, flush=True)
+    elif vis:  # photo-only: build the template from the vision fields, no LLM needed
+        s = {"object": vis["kind"].replace("_", " "), "problem": "photo only, no description",
+             "severity": str(vis["severity"]), "setting": "unknown"}
+        db.execute("UPDATE report SET ai_summary = ? WHERE id = ?", (json.dumps(s), rep["id"]))
+    else:
+        return
+    enqueue(db, job, "embed")
 
 
 def stage_embed(db, job):
@@ -112,7 +167,7 @@ MAX_STAGE_S = int(os.environ.get("MAX_STAGE_S", "120"))  # cap per model when th
 
 # One stage per phone model. The phone holds one model at a time, so the loop drains a stage's whole queue
 # before moving to the next stage (a switch costs seconds, a call ~0.3 s).
-STAGES = {"summarize": stage_summarize, "embed": stage_embed}
+STAGES = {"describe": stage_describe, "summarize": stage_summarize, "embed": stage_embed}
 
 
 def next_job(db, kind):
@@ -127,6 +182,8 @@ def main():
             embed_categories(db); break
         except Exception as e:
             print("category embedding failed, retrying:", e, flush=True); time.sleep(10)
+    if "ai_vision" not in [r[1] for r in db.execute("PRAGMA table_info(report)")]:
+        db.execute("ALTER TABLE report ADD COLUMN ai_vision TEXT"); db.commit()
     kinds, cur, since = list(STAGES), 0, time.monotonic()
     while True:
         # Stay on the current model while it has work, but after MAX_STAGE_S yield to any other model with work.

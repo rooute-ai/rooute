@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS report (
   accuracy_m REAL,
   notes TEXT,
   ai_summary TEXT,
+  ai_vision TEXT,
   embedding BLOB,
   embedding_model TEXT,
   category_id INTEGER REFERENCES category(id),
