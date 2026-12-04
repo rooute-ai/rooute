@@ -11,6 +11,16 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 MAX_SIDE = 2000
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 
+# iPhones often send HEIC. Enabled when pillow-heif loads; the container always has it.
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+    ALLOWED_FORMATS.add("HEIF")
+    HEIC_AVAILABLE = True
+except Exception:  # missing wheel or native library blocked on this machine
+    HEIC_AVAILABLE = False
+
 
 class InvalidImage(ValueError):
     pass
@@ -21,7 +31,7 @@ def save_report_image(raw: bytes, images_dir: Path) -> str:
     try:
         with Image.open(io.BytesIO(raw)) as probe:
             if probe.format not in ALLOWED_FORMATS:
-                raise InvalidImage("Please upload a JPEG, PNG or WebP photo.")
+                raise InvalidImage("Please upload a JPEG, PNG, WebP or HEIC photo." if HEIC_AVAILABLE else "Please upload a JPEG, PNG or WebP photo.")
             probe.verify()
         with Image.open(io.BytesIO(raw)) as img:
             img = ImageOps.exif_transpose(img)  # honour rotation before dropping metadata

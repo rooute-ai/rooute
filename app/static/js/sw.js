@@ -1,8 +1,9 @@
 /* Rouute service worker: offline shell for the citizen form; live data is never cached. */
-const VERSION = "rouute-v1";
+const VERSION = "rouute-v4";
 const SHELL = [
   "/report",
   "/static/css/site.css",
+  "/static/js/exif.js",
   "/static/js/report.js",
   "/static/vendor/leaflet/leaflet.css",
   "/static/vendor/leaflet/leaflet.js",
@@ -29,14 +30,15 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Static assets: cache first.
+  // Static assets: network first, so a new stylesheet or script is never hidden behind an old cache.
+  // The cached copy is only used when the network is unavailable (offline form).
   if (url.pathname.startsWith("/static/")) {
     event.respondWith(
-      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      fetch(req).then((res) => {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(req, copy));
         return res;
-      }))
+      }).catch(() => caches.match(req))
     );
     return;
   }

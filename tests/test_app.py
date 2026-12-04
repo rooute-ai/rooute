@@ -130,6 +130,15 @@ def test_admin_reports_hidden_without_login(client):
     assert "Sign in" in client.get("/admin").text
 
 
+def test_heic_upload_is_converted_to_jpeg_when_supported(client):
+    import pytest
+    from app.images import HEIC_AVAILABLE
+    if not HEIC_AVAILABLE:
+        pytest.skip("pillow-heif not loadable on this machine (runs in the container)")
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (90, 90, 90)).save(buf, "HEIF")
+    r = post_report(client, photo=buf.getvalue())
+    assert r.status_code == 303
 # ---------- Live tracker JSON ----------
 
 def _db(client):

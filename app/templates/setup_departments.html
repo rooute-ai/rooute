@@ -23,9 +23,12 @@
         <div class="caption" style="margin-top:6px">{{ d['contact_email'] or '' }}{% if d['contact_email'] and d['contact_phone'] %} · {% endif %}{{ d['contact_phone'] or '' }}</div>
         <p class="desc">{{ d['description'] }}</p>
       </div>
-      <form method="post" action="/admin/setup/departments/{{ d['id'] }}/delete">
-        <button class="btn ghost small" type="submit">Remove</button>
-      </form>
+      <div class="row-actions">
+        <a class="btn ghost small" href="/admin/setup/departments/{{ d['id'] }}/edit">Edit</a>
+        <form method="post" action="/admin/setup/departments/{{ d['id'] }}/delete">
+          <button class="btn ghost small" type="submit">Remove</button>
+        </form>
+      </div>
     </li>
     {% endfor %}
   </ul>
