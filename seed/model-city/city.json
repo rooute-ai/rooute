@@ -1,0 +1,95 @@
+{
+  "id": "auenbrunn",
+  "name": "Auenbrunn",
+  "fictional": true,
+  "note": "Entirely fictional town. Coordinates sit in a sparsely populated real-world area only so maps render; no real municipality, person or company is meant.",
+  "country": "fictional Central European state (Republic of Marovia)",
+  "population": 10200,
+  "area_km2": 38.5,
+  "timezone": "Europe/Vienna",
+  "locale": "de-AT",
+  "centre": {
+    "lat": 48.9,
+    "lng": 14.9
+  },
+  "radius_m": 3500,
+  "bounding_box": {
+    "south": 48.868,
+    "west": 14.855,
+    "north": 48.932,
+    "east": 14.945
+  },
+  "boundary_polygon": {
+    "type": "Polygon",
+    "coordinates": [
+      [
+        [
+          14.86,
+          48.88
+        ],
+        [
+          14.9,
+          48.87
+        ],
+        [
+          14.94,
+          48.885
+        ],
+        [
+          14.944,
+          48.92
+        ],
+        [
+          14.9,
+          48.931
+        ],
+        [
+          14.865,
+          48.925
+        ],
+        [
+          14.856,
+          48.88
+        ],
+        [
+          14.86,
+          48.88
+        ]
+      ]
+    ]
+  },
+  "districts": [
+    {
+      "id": "auenbrunn-centre",
+      "name": "Auenbrunn Centre",
+      "type": "town",
+      "population": 6100,
+      "centre": {
+        "lat": 48.9,
+        "lng": 14.9
+      }
+    },
+    {
+      "id": "oberdorf",
+      "name": "Oberdorf",
+      "type": "village",
+      "population": 2300,
+      "centre": {
+        "lat": 48.92,
+        "lng": 14.915
+      }
+    },
+    {
+      "id": "seeleiten",
+      "name": "Seeleiten",
+      "type": "village",
+      "population": 1800,
+      "centre": {
+        "lat": 48.88,
+        "lng": 14.875
+      }
+    }
+  ],
+  "email_pattern": "firstname.lastname@<department_id>.auenbrunn.example.invalid",
+  "phone_pattern": "+00 555 01xx (fake range)"
+}
