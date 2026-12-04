@@ -175,3 +175,175 @@ def citizen_reports(conn: sqlite3.Connection, citizen_id: str) -> list[sqlite3.R
         "SELECT id, created_at, notes, image_path FROM reports WHERE citizen_id = ? ORDER BY created_at DESC",
         (citizen_id,),
     ).fetchall()
+
+
+# ---------- Dashboard (staff side) ----------
+# Staff writes are events and plan fields only. Comments need a staff user row, and staff
+# sign-in is not decided yet (docs/database.md, open questions), so comments wait.
+
+EVENT_ACTIONS = ("assigned", "accepted", "rejected", "escalated", "closed", "reopened")
+RESOLUTIONS = ("fixed", "wont_fix", "not_municipal", "private_property", "duplicate", "not_found")
+DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
+
+
+def current_assignment(conn: sqlite3.Connection, group_id: str) -> str | None:
+    """Department of the latest 'assigned' event, or None if never assigned."""
+    row = conn.execute(
+        "SELECT department_id FROM problem_events WHERE problem_group_id = ? AND action = 'assigned' "
+        "ORDER BY seq DESC LIMIT 1", (group_id,)
+    ).fetchone()
+    return row["department_id"] if row else None
+
+
+def queue_rows(conn: sqlite3.Connection, status: str | None = None, department_id: str | None = None,
+               unsorted: bool = False) -> list[dict]:
+    """Live problems for the dashboard, ranked by the placeholder score.
+
+    Placeholder until Anna Marie owns the ranking: pain_sum / (effort + cost).
+    Missing effort/cost fall back to the category defaults; missing pain falls back to
+    default pain per report, because triage has not written pain yet.
+    """
+    rows = conn.execute(
+        "SELECT q.*, d.name AS department_name, c.default_pain, c.default_effort, c.default_cost, "
+        "g.effort AS g_effort, g.cost AS g_cost, g.status_description, g.plan_due_at "
+        "FROM problem_queue q JOIN problem_groups g ON g.id = q.problem_group_id "
+        "LEFT JOIN departments d ON d.id = q.department_id "
+        "LEFT JOIN categories c ON c.id = q.category_id"
+    ).fetchall()
+    items = []
+    for r in rows:
+        effort = r["g_effort"] or r["default_effort"] or 1
+        cost = r["g_cost"] or r["default_cost"] or 1
+        pain_sum = r["pain_sum"]
+        if pain_sum is None:
+            pain_sum = (r["default_pain"] or 1) * r["reports"]
+        item = dict(r)
+        item.update(effort=effort, cost=cost, pain_sum=pain_sum,
+                    score=round(pain_sum / (effort + cost), 2))
+        items.append(item)
+    if status and status != "all":
+        items = [i for i in items if i["status"] == status]
+    if department_id:
+        items = [i for i in items if i["department_id"] == department_id]
+    if unsorted:
+        items = [i for i in items if i["department_id"] is None]
+    items.sort(key=lambda i: i["score"], reverse=True)
+    return items
+
+
+def queue_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    rows = queue_rows(conn)
+    return {
+        "all": len(rows),
+        "looking_for_owner": sum(1 for r in rows if r["status"] == "looking_for_owner"),
+        "with_department": sum(1 for r in rows if r["status"] == "with_department"),
+        "unsorted": sum(1 for r in rows if r["department_id"] is None),
+        "reports": sum(r["reports"] for r in rows),
+    }
+
+
+def ticket(conn: sqlite3.Connection, group_id: str) -> dict | None:
+    group = conn.execute("SELECT * FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    if group is None:
+        return None
+    chain = [r["id"] for r in conn.execute(
+        "WITH RECURSIVE down(id) AS (SELECT ? UNION ALL "
+        "SELECT g.id FROM problem_groups g JOIN down d ON g.merged_into_group_id = d.id) SELECT id FROM down",
+        (group_id,)).fetchall()]
+    marks = ",".join("?" * len(chain))
+    reports = conn.execute(
+        f"SELECT r.*, c.name AS category_name FROM reports r LEFT JOIN categories c ON c.id = r.category_id "
+        f"WHERE r.problem_group_id IN ({marks}) ORDER BY r.created_at", chain).fetchall()
+    events = conn.execute(
+        f"SELECT e.*, d.name AS department_name FROM problem_events e "
+        f"LEFT JOIN departments d ON d.id = e.department_id "
+        f"WHERE e.problem_group_id IN ({marks}) ORDER BY e.seq", chain).fetchall()
+    category = None
+    if group["category_id"]:
+        category = conn.execute("SELECT * FROM categories WHERE id = ?", (group["category_id"],)).fetchone()
+    latest = latest_action(conn, group_id)
+    department = conn.execute("SELECT name FROM departments WHERE id = ?",
+                              (current_assignment(conn, group_id),)).fetchone() if current_assignment(conn, group_id) else None
+    return {
+        "group": group,
+        "reports": reports,
+        "events": events,
+        "category": category,
+        "latest": latest,
+        "status": public_status(latest),
+        "live": group["merged_into_group_id"] is None and latest != "closed",
+        "department_name": department["name"] if department else None,
+        "department_id": current_assignment(conn, group_id),
+    }
+
+
+def validate_event(conn: sqlite3.Connection, group_id: str, action: str, department_id: str | None,
+                   public_note: str, resolution: str | None) -> list[str]:
+    errors: list[str] = []
+    group = conn.execute("SELECT merged_into_group_id FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    if group is None:
+        return ["That problem does not exist."]
+    if group["merged_into_group_id"] is not None:
+        return ["This report was merged into another problem. Act on the main problem instead."]
+    if action not in EVENT_ACTIONS:
+        return ["Unknown action."]
+    latest = latest_action(conn, group_id)
+    assigned = current_assignment(conn, group_id)
+    if action == "assigned":
+        exists = conn.execute("SELECT 1 FROM departments WHERE id = ?", (department_id or "",)).fetchone()
+        if not exists:
+            errors.append("Choose the department this problem goes to.")
+        if latest == "closed":
+            errors.append("Reopen the problem before assigning it.")
+    elif action in ("accepted", "rejected"):
+        if assigned is None:
+            errors.append("Only an assigned problem can be accepted or rejected.")
+        if latest == "closed":
+            errors.append("Reopen the problem first.")
+    elif action == "escalated":
+        if latest == "closed":
+            errors.append("Reopen the problem first.")
+    elif action == "closed":
+        if latest == "closed":
+            errors.append("This problem is already closed.")
+        if resolution not in RESOLUTIONS:
+            errors.append("Choose how the problem was closed.")
+        if not public_note:
+            errors.append("Write a closing note that citizens will read.")
+    elif action == "reopened":
+        if latest != "closed":
+            errors.append("Only a closed problem can be reopened.")
+    return errors
+
+
+def record_event(conn: sqlite3.Connection, group_id: str, action: str, *, department_id: str | None,
+                 public_note: str, internal_note: str, resolution: str | None,
+                 suggested_next_text: str) -> list[str]:
+    errors = validate_event(conn, group_id, action, department_id, public_note, resolution)
+    if errors:
+        return errors
+    if action in ("accepted", "rejected"):
+        department_id = current_assignment(conn, group_id)  # the department that is answering
+    conn.execute(
+        "INSERT INTO problem_events (problem_group_id, action, resolution, actor_type, department_id, "
+        "suggested_next_text, public_note, internal_note) VALUES (?, ?, ?, 'user', ?, ?, ?, ?)",
+        (group_id, action, resolution if action == "closed" else None, department_id,
+         suggested_next_text or None, public_note or None, internal_note or None),
+    )
+    return []
+
+
+def update_plan(conn: sqlite3.Connection, group_id: str, status_description: str, plan: str,
+                plan_due_at: str) -> list[str]:
+    import re
+    group = conn.execute("SELECT merged_into_group_id FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    if group is None or group["merged_into_group_id"] is not None:
+        return ["This problem cannot be edited."]
+    if plan_due_at and not re.match(DATE_RE, plan_due_at):
+        return ["The due date must look like 2026-12-31."]
+    conn.execute(
+        "UPDATE problem_groups SET status_description = ?, plan = ?, plan_due_at = ?, "
+        "plan_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+        (status_description or None, plan or None, plan_due_at or None, group_id),
+    )
+    return []

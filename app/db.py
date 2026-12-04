@@ -164,8 +164,11 @@ latest AS (
     WHERE e.seq = (SELECT MAX(seq) FROM problem_events x WHERE x.problem_group_id = e.problem_group_id)
 ),
 assigned AS (
-    SELECT problem_group_id, MAX(created_at) AS assigned_at, COUNT(*) AS n
-    FROM problem_events WHERE action = 'assigned' GROUP BY problem_group_id
+    SELECT e.problem_group_id, e.department_id, e.created_at AS assigned_at
+    FROM problem_events e
+    WHERE e.action = 'assigned'
+      AND e.seq = (SELECT MAX(x.seq) FROM problem_events x
+                   WHERE x.problem_group_id = e.problem_group_id AND x.action = 'assigned')
 ),
 rejects AS (
     SELECT problem_group_id, COUNT(*) AS n FROM problem_events WHERE action = 'rejected' GROUP BY problem_group_id
@@ -180,7 +183,7 @@ rep AS (
     GROUP BY root.root_id
 )
 SELECT g.id AS problem_group_id,
-       l.department_id,
+       a.department_id AS department_id,
        CASE l.action
             WHEN 'accepted' THEN 'with_department'
             WHEN 'closed' THEN 'closed'
@@ -191,7 +194,7 @@ SELECT g.id AS problem_group_id,
        rep.reports, rep.pain_sum, rep.pain_avg, rep.pain_max,
        g.effort, g.cost,
        rep.first_report_at, rep.last_report_at,
-       a.assigned_at,
+       a.assigned_at AS assigned_at,
        COALESCE(rj.n, 0) AS reject_count,
        fr.lat AS lat, fr.lng AS lng
 FROM problem_groups g

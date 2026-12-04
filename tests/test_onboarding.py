@@ -66,7 +66,7 @@ def test_full_onboarding_flow(client):
     review = client.get("/admin/setup/review").text
     assert "Public lighting" in review and "Waste office" in review
     assert client.post("/admin/setup/finish", follow_redirects=False).status_code == 303
-    assert "Reports" in client.get("/admin").text
+    assert "Dash" in client.get("/admin").text
 
 
 def test_reports_are_accepted_from_anywhere(client):

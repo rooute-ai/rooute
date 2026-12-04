@@ -29,6 +29,7 @@ from .deps import (
 )
 from .images import InvalidImage, save_report_image
 from .onboarding import router as onboarding_router
+from .dashboard import queue_page, router as dashboard_router
 from .turnstile import verify_turnstile
 
 CITIZEN_COOKIE = "rouute_citizen"
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Rouute", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 app.include_router(onboarding_router)
+app.include_router(dashboard_router)
 
 Token = Annotated[str | None, Cookie(alias=ADMIN_COOKIE)]
 Citizen = Annotated[str | None, Cookie(alias=CITIZEN_COOKIE)]
@@ -201,11 +203,19 @@ def service_worker() -> FileResponse:
 # ---------- Admin ----------
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_home(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
+def admin_home(request: Request, conn: DB, rouute_admin: Token = None,
+               status: str = "all", dept: str = "", unsorted: bool = False) -> Response:
     if not is_admin(conn, rouute_admin):
         return render(request, "admin_login.html", page="admin", error=None)
     if not is_onboarded(conn):
         return RedirectResponse("/admin/setup", status_code=303)
+    return queue_page(request, conn, rouute_admin, status, dept, unsorted)
+
+
+@app.get("/admin/reports", response_class=HTMLResponse)
+def admin_reports(request: Request, conn: DB, rouute_admin: Token = None) -> Response:
+    if not is_admin(conn, rouute_admin):
+        return render(request, "admin_login.html", page="admin", error=None)
     return render(request, "admin_reports.html", page="admin", reports=repo.admin_reports(conn))
 
 

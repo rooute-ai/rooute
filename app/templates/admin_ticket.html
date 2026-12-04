@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Problem{% endblock %}
+{% block content %}
+{% set g = t.group %}
+{% set labels = {'assigned': 'Assigned', 'accepted': 'Accepted', 'rejected': 'Rejected', 'escalated': 'Escalated', 'closed': 'Closed', 'reopened': 'Reopened', 'created': 'Reported'} %}
+{% set resolutions = {'fixed': 'Fixed', 'wont_fix': "Won't fix", 'not_municipal': 'Not municipal', 'private_property': 'Private property', 'duplicate': 'Duplicate', 'not_found': 'Not found'} %}
+<section class="ticket-head rise">
+  <a class="caption back" href="/admin">← Queue</a>
+  <p class="caption" style="margin-top:18px">{{ t.category.domain if t.category else 'Not yet identified' }} · {{ t.reports|length }} report{{ '' if t.reports|length == 1 else 's' }}</p>
+  <h1 class="h1" style="margin-top:12px">{{ t.category.name if t.category else 'Being identified' }}</h1>
+  <p style="margin-top:20px"><span class="chip chip-{{ t.status }}">{{ {'looking_for_owner': 'Looking for an owner', 'with_department': 'With department', 'closed': 'Closed'}[t.status] }}</span>
+    {% if t.department_name %}<span class="caption" style="margin-left:12px">{{ t.department_name }}</span>{% endif %}
+    {% if not t.live and t.latest != 'closed' %}<span class="caption" style="margin-left:12px">Merged into another problem</span>{% endif %}
+  </p>
+</section>
+
+{% if errors %}
+<div class="errors" role="alert">{% for e in errors %}<p>— {{ e }}</p>{% endfor %}</div>
+{% endif %}
+
+<section class="ticket-grid">
+  <div class="ticket-main">
+    <h2 class="h2 small">Reports</h2>
+    <ul class="photos">
+      {% for r in t.reports %}
+      <li>
+        {% if r['image_path'] %}<img src="/media/{{ r['image_path'] }}" alt="Report photo" loading="lazy">{% endif %}
+        <div class="caption">{{ r['created_at'][:16].replace('T', ' ') }} · {{ '%.5f'|format(r['lat']) }}, {{ '%.5f'|format(r['lng']) }}{% if r['accuracy_m'] is not none %} · ±{{ '%d'|format(r['accuracy_m']) }} m{% endif %}</div>
+        <p class="note-text">{{ r['notes'] or '—' }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+
+    <h2 class="h2 small" style="margin-top:44px">Timeline</h2>
+    <ol class="timeline">
+      {% for e in t.events|reverse %}
+      <li class="{{ e['action'] }}">
+        <div class="tl-head">
+          <span class="tl-action">{{ labels[e['action']] }}{% if e['resolution'] %} · {{ resolutions[e['resolution']] }}{% endif %}</span>
+          <span class="caption">{{ e['created_at'][:16].replace('T', ' ') }} · {{ e['actor_type'] }}{% if e['department_name'] %} · {{ e['department_name'] }}{% endif %}</span>
+        </div>
+        {% if e['public_note'] %}<p class="public">{{ e['public_note'] }} <span class="tag">public</span></p>{% endif %}
+        {% if e['internal_note'] %}<p class="internal">{{ e['internal_note'] }} <span class="tag">internal</span></p>{% endif %}
+        {% if e['suggested_next_text'] %}<p class="internal">Try next: {{ e['suggested_next_text'] }} <span class="tag">internal</span></p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+
+  <aside class="ticket-side">
+    <dl class="meta">
+      <div><dt class="caption">Department</dt><dd>{{ t.department_name or 'Unsorted' }}</dd></div>
+      <div><dt class="caption">Effort · cost</dt><dd>{{ g['effort'] or '—' }} · {{ g['cost'] or '—' }}</dd></div>
+      <div><dt class="caption">Pain (default)</dt><dd>{{ t.category.default_pain if t.category else '—' }}</dd></div>
+      <div><dt class="caption">Plan due</dt><dd>{{ g['plan_due_at'] or '—' }}</dd></div>
+    </dl>
+
+    {% if t.live %}
+    <h2 class="h2 small" style="margin-top:36px">Act</h2>
+
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
+      <input type="hidden" name="action" value="assigned">
+      <span class="caption">Assign to department</span>
+      <select name="department_id" required>
+        <option value="">Choose…</option>
+        {% for d in departments %}<option value="{{ d['id'] }}"{% if t.department_id == d['id'] %} selected{% endif %}>{{ d['name'] }}</option>{% endfor %}
+      </select>
+      <input type="text" name="public_note" maxlength="1000" placeholder="Public note (optional)">
+      <button class="btn small" type="submit">Assign</button>
+    </form>
+
+    {% if t.latest in ('assigned', 'accepted', 'rejected') and t.department_id %}
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
+      <input type="hidden" name="action" value="accepted">
+      <span class="caption">{{ t.department_name }} takes it</span>
+      <input type="text" name="public_note" maxlength="1000" placeholder="Public note (optional)">
+      <button class="btn small" type="submit">Accept</button>
+    </form>
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
+      <input type="hidden" name="action" value="rejected">
+      <span class="caption">Not theirs. Where next?</span>
+      <input type="text" name="suggested_next_text" maxlength="500" placeholder="Suggested next department (internal)">
+      <input type="text" name="public_note" maxlength="1000" placeholder="Public note (optional)">
+      <button class="btn small ghost" type="submit">Reject</button>
+    </form>
+    {% endif %}
+
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
+      <input type="hidden" name="action" value="escalated">
+      <span class="caption">Send to the human router</span>
+      <input type="text" name="internal_note" maxlength="1000" placeholder="Why (internal)">
+      <button class="btn small ghost" type="submit">Escalate</button>
+    </form>
+
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action action-close">
+      <input type="hidden" name="action" value="closed">
+      <span class="caption">Close</span>
+      <select name="resolution" required>
+        <option value="">How was it closed?</option>
+        {% for k, v in resolutions.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+      </select>
+      <input type="text" name="public_note" maxlength="1000" placeholder="Closing note for citizens (required)" required>
+      <input type="text" name="internal_note" maxlength="1000" placeholder="Internal note (optional)">
+      <button class="btn small" type="submit">Close problem</button>
+    </form>
+
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/plan" class="action plan">
+      <h3 class="h2 small">Status and plan</h3>
+      <textarea name="status_description" rows="2" maxlength="500" placeholder="Where it stands now">{{ g['status_description'] or '' }}</textarea>
+      <textarea name="plan" rows="3" maxlength="1000" placeholder="What will be done">{{ g['plan'] or '' }}</textarea>
+      <input type="date" name="plan_due_at" value="{{ g['plan_due_at'] or '' }}" aria-label="Expected fix date">
+      <button class="btn small" type="submit">Save plan</button>
+    </form>
+    {% else %}
+    <h2 class="h2 small" style="margin-top:36px">Closed</h2>
+    <form method="post" action="/admin/tickets/{{ g['id'] }}/events" class="action">
+      <input type="hidden" name="action" value="reopened">
+      <input type="text" name="public_note" maxlength="1000" placeholder="Why it is open again (public)">
+      <button class="btn small" type="submit">Reopen</button>
+    </form>
+    {% endif %}
+  </aside>
+</section>
+{% endblock %}
