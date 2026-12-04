@@ -53,10 +53,10 @@ def _criteria(shortlist: list[sqlite3.Row], desc_chars: int) -> dict[str, str]:
     return out
 
 
-def decision_question(shortlist: list[sqlite3.Row], summary_text: str = "") -> dict:
+def decision_question(shortlist: list[sqlite3.Row], summary_text: str = "", max_tokens: int = MAX_PROMPT_TOKENS) -> dict:
     """Budget guard: the phone context is limited. Shorten descriptions first, then drop the least similar
     categories (the shortlist is ordered nearest first) until the estimate (chars / 3) fits MAX_PROMPT_TOKENS."""
-    budget = MAX_PROMPT_TOKENS * CHARS_PER_TOKEN - len(summary_text)
+    budget = max_tokens * CHARS_PER_TOKEN - len(summary_text)
     shortlist = list(shortlist)
     for chars in (DESC_CHARS, 40, 20, 0):
         criteria = _criteria(shortlist, chars)
@@ -96,7 +96,8 @@ def decide(env: Env, summary_text: str, shortlist: list[sqlite3.Row]) -> sqlite3
     shortlist = list(shortlist)
     for _ in range(MAX_DECISION_TRIES):
         try:
-            answers = env.phone.systemone(summary_text, decision_question(shortlist, summary_text))
+            answers = env.phone.systemone(summary_text, decision_question(
+                shortlist, summary_text, MAX_PROMPT_TOKENS if getattr(env.phone, "small_context", True) else 10**9))
         except PhoneRequestTooBig as exc:
             print(f"category decision rejected ({exc}), dropping the least similar and retrying", flush=True)
             shortlist = shortlist[:max(1, int(len(shortlist) * (1 - DROP_FRACTION)))]

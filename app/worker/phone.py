@@ -20,12 +20,14 @@ class PhoneRequestTooBig(PhoneError):
 @dataclass
 class Phone:
     url: str = ""
-    key: str = ""
+    key: str = field(default="", repr=False)
     summary_model: str = "lfm3-1.7b"
     embed_model: str = "embeddinggemma-300m"
     vision_model: str = "d1-3b"
     timeout_s: float = 180.0
     client: httpx.Client | None = field(default=None, repr=False)
+    image_side = 640           # longest photo side sent to the model (phone ctx is 4096 tokens)
+    small_context = True       # stages keep their prompt budget guards
 
     @classmethod
     def from_env(cls) -> "Phone":
@@ -39,7 +41,7 @@ class Phone:
 
     def _post(self, path: str, body: dict) -> dict:
         if not self.url:
-            raise PhoneError("MARTINPU_URL is not set")
+            raise PhoneError("provider URL is not set")
         client = self.client or httpx
         try:
             r = client.post(f"{self.url}{path}", json=body, timeout=self.timeout_s,
@@ -84,6 +86,52 @@ class Phone:
         if not isinstance(answers, dict):
             raise PhoneError("/systemone: missing answers")
         return answers
+
+
+CLOUD_IMAGE_SIDE = 1024
+CLOUD_MAX_TOKENS = 2048  # floor: cloud models may spend tokens on reasoning before the JSON
+
+
+@dataclass
+class CloudPhone(Phone):
+    """Cloud provider for everything except embeddings, which stay on the phone (`embedder`).
+    Report text and photos leave the tailnet and go to the configured provider."""
+    embedder: Phone | None = None
+    image_side = CLOUD_IMAGE_SIDE
+    small_context = False
+
+    @classmethod
+    def from_env(cls, embedder: Phone | None = None) -> "CloudPhone":  # type: ignore[override]
+        model = os.environ.get("LLM_MODEL", "").strip() or "qwen4-max"
+        embedder = embedder or Phone.from_env()
+        return cls(url=os.environ.get("LLM_BASE_URL", "").strip().rstrip("/"), key=os.environ.get("LLM_API_KEY", ""),
+                   summary_model=model,
+                   vision_model=os.environ.get("LLM_DECISION_MODEL", "").strip() or "decision-model", embed_model=embedder.embed_model, embedder=embedder,
+                   timeout_s=float(os.environ.get("LLM_TIMEOUT_S", "60") or 60))
+
+    def chat_json(self, body: dict) -> str:
+        body = {k: v for k, v in body.items() if k != "chat_template_kwargs"}  # phone-only knob
+        body["max_tokens"] = max(body.get("max_tokens", 0), CLOUD_MAX_TOKENS)
+        return super().chat_json(body)
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if self.embedder is None:
+            raise PhoneError("no embedding provider")
+        return self.embedder.embed(texts)
+
+    def systemone(self, state: str, questions: dict, images: list[str] | None = None) -> dict:
+        """The provider's decision model at {base}/systemone. Its `images` are objects {"data_base64": raw base64},
+        so the data: URLs the stages build are unwrapped here."""
+        objs = [{"data_base64": u.split(",", 1)[1] if u.startswith("data:") and "," in u else u}
+                for u in images or []]
+        return super().systemone(state, questions, objs or None)
+
+
+def provider_from_env() -> Phone:
+    """Cloud provider when LLM_BASE_URL and LLM_API_KEY are both set, else the phone (unchanged behaviour)."""
+    if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
+        return CloudPhone.from_env()
+    return Phone.from_env()
 
 
 def to_blob(vector: list[float]) -> bytes:
