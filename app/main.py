@@ -27,6 +27,7 @@ from .deps import (
     is_onboarded,
     render,
 )
+from .embedding_map import router as embedding_map_router
 from .images import InvalidImage, save_report_image
 from .onboarding import router as onboarding_router
 from .dashboard import queue_page, router as dashboard_router
@@ -51,6 +52,7 @@ app = FastAPI(title="Rouute", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 app.include_router(onboarding_router)
 app.include_router(dashboard_router)
+app.include_router(embedding_map_router)
 
 Token = Annotated[str | None, Cookie(alias=ADMIN_COOKIE)]
 Citizen = Annotated[str | None, Cookie(alias=CITIZEN_COOKIE)]
