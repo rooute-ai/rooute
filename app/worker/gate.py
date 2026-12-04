@@ -94,6 +94,11 @@ def _sha256(path) -> str | None:
 
 def stage_gate(conn: sqlite3.Connection, job: sqlite3.Row, env: Env) -> dict:
     rid = job["report_id"]
+    if not env.spam_gate:
+        v = {"verdict": "ok", "reasons": ["gate_stubbed"], "scores": {}}
+        conn.execute("UPDATE reports SET verdict = 'ok', verdict_detail = ? WHERE id = ?", (json.dumps(v), rid))
+        enqueue(conn, job, "summarize")
+        return v
     rep = conn.execute("SELECT * FROM reports WHERE id = ?", (rid,)).fetchone()
     sha = rep["image_sha256"] or (_sha256(env.images_dir / rep["image_path"]) if rep["image_path"] else None)
     if sha and not rep["image_sha256"]:

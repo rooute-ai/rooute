@@ -21,7 +21,8 @@ def main() -> None:
     settings = load_settings()
     init_db(settings.db_path)  # idempotent; the web app may not have started yet
     env = Env(phone=Phone.from_env(), images_dir=settings.images_dir,
-              max_attempts=int(os.environ.get("MAX_ATTEMPTS", "5")))
+              max_attempts=int(os.environ.get("MAX_ATTEMPTS", "5")),
+              spam_gate=os.environ.get("SPAM_GATE", "on").strip().lower() != "off")
     conn = connect(settings.db_path)
     while True:
         try:

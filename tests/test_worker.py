@@ -820,3 +820,18 @@ def test_fifty_department_prompt_fits_the_phone_context():
                           "criteria": {**criteria, "other": route.OTHER}})
     print("50-dept d1 request: chars", len(request), "est tokens", route.est_tokens(request))
     assert route.est_tokens(request) < 3300  # ctx 4096; chars/3 is pessimistic
+
+
+@pytest.mark.parametrize("rp, kind, notes", [(0.9, "person_selfie", "lol"), (0.05, "meme_or_screenshot", "buy now")])
+def test_gate_stub_passes_everything_without_phone(conn, env_factory, rp, kind, notes):
+    rid = new_report(conn, notes=notes)
+    set_vision(conn, rid, vis(kind, 0.95, rp))
+    phone = FakePhone(systemone=down)
+    conn.execute("INSERT INTO ai_jobs (id, report_id, problem_group_id, kind, attempts) "
+                 "SELECT ?, id, problem_group_id, 'triage', 1 FROM reports WHERE id = ?", (repo.new_id(), rid))
+    v = gate.stage_gate(conn, job_of(conn, "triage", rid), env_factory(phone, spam_gate=False))
+    assert v == {"verdict": "ok", "reasons": ["gate_stubbed"], "scores": {}}
+    assert phone.calls == [] and job_of(conn, "summarize", rid) is not None
+    assert conn.execute("SELECT verdict FROM reports WHERE id = ?", (rid,)).fetchone()[0] == "ok"
+    gid = conn.execute("SELECT problem_group_id FROM reports WHERE id = ?", (rid,)).fetchone()[0]
+    assert "closed" not in actions(conn, gid)

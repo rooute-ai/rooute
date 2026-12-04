@@ -22,6 +22,7 @@ class Env:
     phone: Phone
     images_dir: Path
     max_attempts: int = 5
+    spam_gate: bool = True  # SPAM_GATE=off stubs the gate: every report is ok
 
 
 def now(delta_s: float = 0) -> str:
